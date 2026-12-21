@@ -1,0 +1,192 @@
+name: tourisme-local-et-decouverte-de-lieux
+
+services:
+  configsvr1:
+    image: mongo:7.0
+    command: ["mongod", "--configsvr", "--replSet", "cfgRS", "--port", "27019", "--bind_ip_all"]
+    volumes:
+      - configsvr1-data:/data/configdb
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27019", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  configsvr2:
+    image: mongo:7.0
+    command: ["mongod", "--configsvr", "--replSet", "cfgRS", "--port", "27019", "--bind_ip_all"]
+    volumes:
+      - configsvr2-data:/data/configdb
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27019", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  configsvr3:
+    image: mongo:7.0
+    command: ["mongod", "--configsvr", "--replSet", "cfgRS", "--port", "27019", "--bind_ip_all"]
+    volumes:
+      - configsvr3-data:/data/configdb
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27019", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  shard1a:
+    image: mongo:7.0
+    command: ["mongod", "--shardsvr", "--replSet", "shard1RS", "--port", "27018", "--bind_ip_all"]
+    volumes:
+      - shard1a-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27018", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  shard1b:
+    image: mongo:7.0
+    command: ["mongod", "--shardsvr", "--replSet", "shard1RS", "--port", "27018", "--bind_ip_all"]
+    volumes:
+      - shard1b-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27018", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  shard1c:
+    image: mongo:7.0
+    command: ["mongod", "--shardsvr", "--replSet", "shard1RS", "--port", "27018", "--bind_ip_all"]
+    volumes:
+      - shard1c-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27018", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  shard2a:
+    image: mongo:7.0
+    command: ["mongod", "--shardsvr", "--replSet", "shard2RS", "--port", "27018", "--bind_ip_all"]
+    volumes:
+      - shard2a-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27018", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  shard2b:
+    image: mongo:7.0
+    command: ["mongod", "--shardsvr", "--replSet", "shard2RS", "--port", "27018", "--bind_ip_all"]
+    volumes:
+      - shard2b-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27018", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  shard2c:
+    image: mongo:7.0
+    command: ["mongod", "--shardsvr", "--replSet", "shard2RS", "--port", "27018", "--bind_ip_all"]
+    volumes:
+      - shard2c-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27018", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mongos:
+    image: mongo:7.0
+    command:
+      [
+        "mongos",
+        "--configdb",
+        "cfgRS/configsvr1:27019,configsvr2:27019,configsvr3:27019",
+        "--bind_ip_all",
+        "--port",
+        "27017"
+      ]
+    ports:
+      - "127.0.0.1:27017:27017"
+    depends_on:
+      configsvr1:
+        condition: service_started
+      configsvr2:
+        condition: service_started
+      configsvr3:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "localhost", "--port", "27017", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  init-cluster:
+    image: mongo:7.0
+    entrypoint: ["/bin/sh", "/scripts/init-cluster.sh"]
+    volumes:
+      - ./infra/mongo/init-cluster.sh:/scripts/init-cluster.sh:ro
+    depends_on:
+      configsvr1:
+        condition: service_healthy
+      configsvr2:
+        condition: service_healthy
+      configsvr3:
+        condition: service_healthy
+      shard1a:
+        condition: service_healthy
+      shard1b:
+        condition: service_healthy
+      shard1c:
+        condition: service_healthy
+      shard2a:
+        condition: service_healthy
+      shard2b:
+        condition: service_healthy
+      shard2c:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      PORT: 3000
+      MONGODB_URI: mongodb://mongos:27017/g08_tourisme
+      NEO4J_URI: ${NEO4J_URI:-bolt://host.docker.internal:7687}
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-neo4j-local-only}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      init-cluster:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      VITE_API_PROXY_TARGET: http://backend:3000
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  configsvr1-data:
+  configsvr2-data:
+  configsvr3-data:
+  shard1a-data:
+  shard1b-data:
+  shard1c-data:
+  shard2a-data:
+  shard2b-data:
+  shard2c-data:
