@@ -1,62 +1,49 @@
 import { Router } from "express";
-import { ObjectId } from "mongodb";
-import { client, db } from "../db.js";
+import { db, transaction } from "../db.js";
 import { asyncHandler, HttpError } from "../errors.js";
+import { lireId, lireTexte } from "../lib/validation.js";
+import { enfiler } from "../services/syncQueue.js";
 
 const router = Router();
-async function sync(session, entiteId, operation) {
-  const version = await db.collection("sync").countDocuments({}, { session });
-  await db.collection("sync").insertOne({
-    typeEntite: "Categorie", entiteId, operation, version: version + 1,
-    etat: "pending", dateModification: new Date(), refs: {},
-    status: "pending", createdAt: new Date()
-  }, { session });
-}
+const categories = () => db.collection("categories");
+const projection = { verrou: 0 };
 
-router.get("/", asyncHandler(async (_req, res) => res.json(await db.collection("categories").find({}).sort({ nom: 1 }).toArray())));
+router.get("/", asyncHandler(async (_req, res) => {
+  res.json(await categories().find({}, { projection }).sort({ nom: 1 }).toArray());
+}));
+
 router.post("/", asyncHandler(async (req, res) => {
-  const nom = String(req.body?.nom ?? "").trim();
-  if (!nom) throw new HttpError(400, "Le nom est requis.");
-  const session = client.startSession();
-  let categorie;
-  try {
-    await session.withTransaction(async () => {
-      categorie = { nom };
-      const result = await db.collection("categories").insertOne(categorie, { session });
-      categorie._id = result.insertedId;
-      await sync(session, categorie._id.toString(), "upsert");
-    });
-  } finally { await session.endSession(); }
+  const nom = lireTexte(req.body?.nom, "Nom", { max: 60 });
+  const categorie = await transaction(async session => {
+    const document = { nom };
+    await categories().insertOne(document, { session });
+    await enfiler(session, { typeEntite: "Categorie", entiteId: document._id });
+    return document;
+  });
   res.status(201).json(categorie);
 }));
+
 router.patch("/:id", asyncHandler(async (req, res) => {
-  if (!ObjectId.isValid(req.params.id)) throw new HttpError(400, "Identifiant invalide.");
-  const id = new ObjectId(req.params.id);
-  const nom = String(req.body?.nom ?? "").trim();
-  if (!nom) throw new HttpError(400, "Le nom est requis.");
-  const session = client.startSession();
-  let categorie;
-  try {
-    await session.withTransaction(async () => {
-      if (!await db.collection("categories").findOne({ _id: id }, { session })) throw new HttpError(404, "Catégorie introuvable.");
-      await db.collection("categories").updateOne({ _id: id }, { $set: { nom } }, { session });
-      categorie = { _id: id, nom };
-      await sync(session, id.toString(), "upsert");
-    });
-  } finally { await session.endSession(); }
-  res.json(categorie);
+  const _id = lireId(req.params.id, "Catégorie");
+  const nom = lireTexte(req.body?.nom, "Nom", { max: 60 });
+  await transaction(async session => {
+    const { matchedCount } = await categories().updateOne({ _id }, { $set: { nom } }, { session });
+    if (!matchedCount) throw new HttpError(404, "Catégorie introuvable.");
+    await enfiler(session, { typeEntite: "Categorie", entiteId: _id });
+  });
+  res.json({ _id, nom });
 }));
+
 router.delete("/:id", asyncHandler(async (req, res) => {
-  if (!ObjectId.isValid(req.params.id)) throw new HttpError(400, "Identifiant invalide.");
-  const id = new ObjectId(req.params.id);
-  const session = client.startSession();
-  try {
-    await session.withTransaction(async () => {
-      if (await db.collection("lieux").countDocuments({ categorieId: id }, { session })) throw new HttpError(409, "Impossible de supprimer une catégorie associée à des lieux.");
-      await db.collection("categories").deleteOne({ _id: id }, { session });
-      await sync(session, id.toString(), "delete");
-    });
-  } finally { await session.endSession(); }
+  const _id = lireId(req.params.id, "Catégorie");
+  await transaction(async session => {
+    const { deletedCount } = await categories().deleteOne({ _id }, { session });
+    if (!deletedCount) throw new HttpError(404, "Catégorie introuvable.");
+    if (await db.collection("lieux").findOne({ categorieId: _id }, { session })) {
+      throw new HttpError(409, "Impossible de supprimer une catégorie associée à des lieux.");
+    }
+    await enfiler(session, { typeEntite: "Categorie", entiteId: _id, operation: "delete" });
+  });
   res.status(204).end();
 }));
 

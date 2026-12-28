@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "seed": "node src/seedScript.js",
-    "seed:large": "node src/seedLargeScript.js"
+    "seed:large": "node scripts/seed-large.js",
+    "import:graph": "node scripts/import-graph.js",
+    "explain": "node scripts/explain.js",
+    "test": "node --test --test-concurrency=1"
   },
   "dependencies": {
     "dotenv": "^16.4.7",

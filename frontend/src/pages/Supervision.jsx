@@ -1,0 +1,65 @@
+import { useEffect, useState } from "react";
+import { api } from "../api.js";
+import { Chargement, Entete, Modal, useNotifier } from "../ui.jsx";
+
+const nombre = n => n.toLocaleString("fr-FR");
+
+export default function Supervision() {
+  const notifier = useNotifier();
+  const [etat, setEtat] = useState(null);
+  const [mesures, setMesures] = useState(null);
+  const [confirmation, setConfirmation] = useState(false);
+  const lire = () => api("/supervision").then(setEtat).catch(e => notifier(e.message, "erreur"));
+  useEffect(() => {
+    lire();
+    const minuterie = setInterval(lire, 5000);
+    return () => clearInterval(minuterie);
+  }, []);
+  const lancer = action => action().catch(e => notifier(e.message, "erreur"));
+  const reconstruire = () => lancer(async () => {
+    setConfirmation(false);
+    const { operations } = await api("/supervision/reconstruire", { method: "POST" });
+    notifier(`${nombre(operations)} opérations mises en file.`);
+    await lire();
+  });
+  const mesurer = () => lancer(async () => setMesures(await api("/supervision/index")));
+  if (!etat) return <Chargement />;
+  const total = etat.shards.reduce((s, x) => s + x.visites, 0) || 1;
+  const coherent = etat.coherence.every(l => l.mongodb === l.neo4j);
+
+  return <>
+    <Entete titre="Supervision" texte="Cluster MongoDB, graphe Neo4j et synchronisation entre les deux."><button onClick={() => setConfirmation(true)} disabled={etat.sync.enAttente > 0 || !etat.neo4jDisponible}>Reconstruire le graphe</button></Entete>
+    <div className="pile">
+      {!etat.neo4jDisponible && <p className="alerte">Neo4j est indisponible. La gestion continue dans MongoDB ; les opérations seront reprises automatiquement.</p>}
+      {etat.sync.derniereErreur && <p className="alerte">Dernière erreur de synchronisation : {etat.sync.derniereErreur}</p>}
+      <div className="deux">
+        {etat.shards.map(s => <article className="panneau" key={s.nom}>
+          <h2>{s.nom} <span className="source">{s.membres} membres</span></h2>
+          <div className="jauge"><i style={{ width: `${s.visites / total * 100}%` }} /></div>
+          <small>{nombre(s.visites)} visites ({Math.round(s.visites / total * 100)} %) — clé visiteurId hachée</small>
+        </article>)}
+      </div>
+      <article className="panneau">
+        <h2>Cohérence des deux bases</h2>
+        <p className="aide">{coherent ? "Le graphe correspond à MongoDB." : "Écart détecté : normal tant que des opérations sont en attente."} {etat.sync.enAttente} opération(s) en attente.</p>
+        <div className="defilement"><table>
+          <thead><tr><th>Élément</th><th>MongoDB</th><th>Neo4j</th></tr></thead>
+          <tbody>{etat.coherence.map(l => <tr key={l.element}><td>{l.element}</td><td data-titre="MongoDB">{nombre(l.mongodb)}</td><td data-titre="Neo4j" className={l.mongodb === l.neo4j ? "" : "ecart"}>{l.neo4j === null ? "—" : nombre(l.neo4j)}</td></tr>)}</tbody>
+        </table></div>
+      </article>
+      <article className="panneau">
+        <h2>Effet des index</h2>
+        <p className="aide">Mesure avec explain() sur le visiteur le plus actif.</p>
+        <button className="secondaire" onClick={mesurer}>Lancer la comparaison</button>
+        {mesures && <div className="defilement"><table>
+          <thead><tr><th>Requête</th><th>Index</th><th>Résultats</th><th>Documents examinés</th><th>Shards</th><th>Durée</th></tr></thead>
+          <tbody>{mesures.map(m => <tr key={m.requete + m.etat}><td>{m.requete}</td><td>{m.etat}</td><td>{nombre(m.resultats)}</td><td>{nombre(m.documentsExamines)}</td><td>{m.shardsInterroges}</td><td>{m.ms} ms</td></tr>)}</tbody>
+        </table></div>}
+      </article>
+    </div>
+    {confirmation && <Modal titre="Reconstruire le graphe" onFermer={() => setConfirmation(false)}>
+      <p>Le graphe Neo4j est effacé puis reconstruit à partir de MongoDB. Les suggestions seront incomplètes pendant quelques minutes.</p>
+      <footer><button className="secondaire" onClick={() => setConfirmation(false)}>Annuler</button><button onClick={reconstruire}>Reconstruire</button></footer>
+    </Modal>}
+  </>;
+}

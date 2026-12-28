@@ -65,4 +65,7 @@ mongosh "$MONGOS_URI" --quiet --eval '
   if (!tourismeDb.databases.findOne({ _id: "g08_tourisme" })) {
     sh.enableSharding("g08_tourisme");
   }
+  // Clé hachée : les visites se répartissent sur les deux shards et
+  // l historique d un visiteur reste lisible sur un seul.
+  sh.shardCollection("g08_tourisme.visites", { visiteurId: "hashed" });
 '

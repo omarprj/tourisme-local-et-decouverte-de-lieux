@@ -1,168 +1,103 @@
 import { ObjectId } from "mongodb";
 import { db } from "./db.js";
+import { enfilerToutLeGraphe } from "./services/syncQueue.js";
 
-const example = [
-  { key: "culture", nom: "Culture" },
-  { key: "nature", nom: "Nature" },
-  { key: "gastronomie", nom: "Gastronomie" }
-];
+const identifiant = (prefixe, n) => new ObjectId(`${prefixe}${n.toString(16).padStart(24 - prefixe.length, "0")}`);
 
+// Jeu du scénario du cahier des charges : Sara n'a encore rien visité, Amine a vu L1 et L2.
 export async function seedDemo() {
-  if (await db.collection("categories").countDocuments()) return;
-
-  const categories = {};
-  for (const item of example) {
-    const _id = new ObjectId();
-    categories[item.key] = _id;
-    await db.collection("categories").insertOne({ _id, nom: item.nom });
-  }
-
-  const visiteurs = [
-    { _id: new ObjectId("64a000000000000000000001"), nom: "Sara", email: "sara@example.com" },
-    { _id: new ObjectId("64a000000000000000000002"), nom: "Amine", email: "amine@example.com" },
-    { _id: new ObjectId("64a000000000000000000003"), nom: "Leila", email: "leila@example.com" }
-  ];
-  await db.collection("visiteurs").insertMany(visiteurs);
-
-  const lieux = [
-    { _id: new ObjectId("64b000000000000000000001"), nom: "Musée des arts", ville: "Casablanca", categorieId: categories.culture, description: "Collections artistiques locales." },
-    { _id: new ObjectId("64b000000000000000000002"), nom: "Jardin botanique", ville: "Casablanca", categorieId: categories.nature, description: "Promenade et biodiversité." },
-    { _id: new ObjectId("64b000000000000000000003"), nom: "Galerie L3", ville: "Casablanca", categorieId: categories.culture, description: "Expositions contemporaines." },
-    { _id: new ObjectId("64b000000000000000000004"), nom: "Marché gourmand", ville: "Rabat", categorieId: categories.gastronomie, description: "Saveurs et producteurs locaux." }
-  ];
-  await db.collection("lieux").insertMany(lieux);
-
-  await db.collection("proximites").insertMany([
-    { _id: new ObjectId(), lieuAId: lieux[0]._id, lieuBId: lieux[1]._id },
-    { _id: new ObjectId(), lieuAId: lieux[1]._id, lieuBId: lieux[2]._id }
+  if (await db.collection("categories").countDocuments()) return false;
+  const [culture, nature, gastronomie] = [1, 2, 3].map(n => identifiant("64c0", n));
+  const [sara, amine, leila] = [1, 2, 3].map(n => identifiant("64a0", n));
+  const [l1, l2, l3, l4] = [1, 2, 3, 4].map(n => identifiant("64b0", n));
+  await db.collection("categories").insertMany([
+    { _id: culture, nom: "Culture" }, { _id: nature, nom: "Nature" }, { _id: gastronomie, nom: "Gastronomie" }
   ]);
-
-  const maintenant = new Date();
-  const jours = [0, 2, 8, 32, 65];
-  const visites = [
-    { visiteurId: visiteurs[1]._id, lieuId: lieux[0]._id, date: new Date(maintenant.getTime() - jours[0] * 86400000), note: 5 },
-    { visiteurId: visiteurs[1]._id, lieuId: lieux[1]._id, date: new Date(maintenant.getTime() - jours[2] * 86400000), note: 4 },
-    { visiteurId: visiteurs[0]._id, lieuId: lieux[0]._id, date: new Date(maintenant.getTime() - jours[1] * 86400000), note: 5 },
-    { visiteurId: visiteurs[0]._id, lieuId: lieux[1]._id, date: new Date(maintenant.getTime() - jours[3] * 86400000), note: 4 },
-    { visiteurId: visiteurs[2]._id, lieuId: lieux[0]._id, date: new Date(maintenant.getTime() - jours[4] * 86400000), note: 3 }
-  ].map(item => ({ ...item, _id: new ObjectId() }));
-  await db.collection("visites").insertMany(visites);
-
-  const operations = [
-    visiteurs.map(v => ({ typeEntite: "Visiteur", entiteId: v._id.toString(), operation: "upsert", version: 1, refs: {}, etat: "pending", status: "pending", dateModification: new Date(), createdAt: new Date() })),
-    lieux.map(l => ({ typeEntite: "Lieu", entiteId: l._id.toString(), operation: "upsert", version: 1, refs: { categorieId: l.categorieId.toString() }, etat: "pending", status: "pending", dateModification: new Date(), createdAt: new Date() })),
-    Object.values(categories).map(id => ({ typeEntite: "Categorie", entiteId: id.toString(), operation: "upsert", version: 1, refs: {}, etat: "pending", status: "pending", dateModification: new Date(), createdAt: new Date() })),
-    [...new Map(visites.map(v => [`${v.visiteurId}:${v.lieuId}`, v])).values()].map(v => ({
-      typeEntite: "Visite", entiteId: `${v.visiteurId}:${v.lieuId}`, operation: "upsert",
-      type: "visite.recalculer", visiteurId: v.visiteurId.toString(), lieuId: v.lieuId.toString(),
-      version: 1, refs: { visiteurId: v.visiteurId.toString(), lieuId: v.lieuId.toString() },
-      etat: "pending", status: "pending", dateModification: new Date(), createdAt: new Date()
-    }))
-  ].flat();
-  await db.collection("sync").insertMany(operations);
+  await db.collection("visiteurs").insertMany([
+    { _id: sara, nom: "Sara", email: "sara@example.com" },
+    { _id: amine, nom: "Amine", email: "amine@example.com" },
+    { _id: leila, nom: "Leila", email: "leila@example.com" }
+  ]);
+  await db.collection("lieux").insertMany([
+    { _id: l1, nom: "Musée des arts (L1)", ville: "Casablanca", categorieId: culture, description: "Collections artistiques locales." },
+    { _id: l2, nom: "Jardin botanique (L2)", ville: "Casablanca", categorieId: nature, description: "Promenade et biodiversité." },
+    { _id: l3, nom: "Galerie contemporaine (L3)", ville: "Casablanca", categorieId: culture, description: "Expositions temporaires." },
+    { _id: l4, nom: "Marché gourmand", ville: "Rabat", categorieId: gastronomie, description: "Saveurs et producteurs locaux." }
+  ]);
+  await db.collection("proximites").insertMany([{ lieuAId: l1, lieuBId: l2 }, { lieuAId: l2, lieuBId: l3 }]);
+  const jour = recul => new Date(Math.floor(Date.now() / 86400000 - recul) * 86400000);
+  await db.collection("visites").insertMany([
+    { visiteurId: amine, lieuId: l1, date: jour(40), note: 5 },
+    { visiteurId: amine, lieuId: l2, date: jour(12), note: 4 },
+    { visiteurId: leila, lieuId: l1, date: jour(70), note: 3 }
+  ]);
+  await enfilerToutLeGraphe();
+  return true;
 }
 
-const hexId = value => value.toString(16).padStart(24, "0");
+// Générateur pseudo-aléatoire à graine fixe : le jeu est identique à chaque exécution.
+function aleatoire(graine) {
+  return () => {
+    graine = (graine + 0x6d2b79f5) | 0;
+    let t = Math.imul(graine ^ (graine >>> 15), 1 | graine);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 export async function seedLargeDemo() {
-  const categoryNames = ["Culture", "Nature", "Gastronomie", "Sport", "Plage", "Art", "Histoire", "Famille", "Shopping", "Bien-être"];
-  const cities = ["Casablanca", "Rabat", "Marrakech", "Fès", "Tanger"];
-  const existingCategories = await db.collection("categories").find({ nom: { $in: categoryNames } }).toArray();
-  const existingByName = new Map(existingCategories.map(item => [item.nom, item]));
-  const categories = categoryNames.map((nom, index) => ({
-    _id: existingByName.get(nom)?._id ?? new ObjectId(hexId(0x650000000000000000000001n + BigInt(index))),
-    nom
-  }));
-  const visitors = Array.from({ length: 200 }, (_, index) => ({
-    _id: new ObjectId(hexId(0x651000000000000000000001n + BigInt(index))),
-    nom: `Visiteur ${String(index + 1).padStart(3, "0")}`,
-    email: `visiteur${index + 1}@tourisme.local`
-  }));
-  const places = Array.from({ length: 100 }, (_, index) => ({
-    _id: new ObjectId(hexId(0x652000000000000000000001n + BigInt(index))),
-    nom: `Lieu ${String(index + 1).padStart(3, "0")}`,
-    ville: cities[Math.floor(index / 20)],
-    categorieId: categories[(index * 7) % categories.length]._id,
-    description: `Lieu touristique synthétique ${index + 1}.`
-  }));
+  const hasard = aleatoire(2026);
+  const tirer = liste => liste[Math.floor(hasard() * liste.length)];
+  const noms = ["Culture", "Nature", "Gastronomie", "Sport", "Plage", "Art", "Histoire", "Famille", "Artisanat", "Bien-être"];
+  const villes = ["Casablanca", "Rabat", "Marrakech", "Fès", "Tanger"];
+  const types = ["Musée", "Parc", "Table", "Complexe", "Plage", "Atelier", "Palais", "Espace", "Souk", "Hammam"];
 
-  await db.collection("categories").bulkWrite(categories.map(item => ({
-    updateOne: { filter: { _id: item._id }, update: { $set: item }, upsert: true }
-  })), { ordered: false });
-  await db.collection("visiteurs").bulkWrite(visitors.map(item => ({
-    updateOne: { filter: { _id: item._id }, update: { $set: item }, upsert: true }
-  })), { ordered: false });
-  await db.collection("lieux").bulkWrite(places.map(item => ({
-    updateOne: { filter: { _id: item._id }, update: { $set: item }, upsert: true }
-  })), { ordered: false });
-
-  const dateAnchor = new Date("2026-12-14T12:00:00.000Z").getTime();
-  const visits = Array.from({ length: 20000 }, (_, index) => {
-    const visitor = visitors[(index * 37 + Math.floor(index / 19)) % visitors.length];
-    const place = places[(index * 53 + index % 17) % places.length];
+  const existantes = new Map((await db.collection("categories").find({ nom: { $in: noms } }).toArray()).map(c => [c.nom, c._id]));
+  const categories = noms.map((nom, i) => ({ _id: existantes.get(nom) ?? identifiant("65c0", i + 1), nom }));
+  const visiteurs = Array.from({ length: 500 }, (_, i) => ({
+    _id: identifiant("65a0", i + 1), nom: `Visiteur ${String(i + 1).padStart(3, "0")}`, email: `visiteur${i + 1}@example.com`
+  }));
+  const lieux = Array.from({ length: 200 }, (_, i) => {
+    const categorie = i % noms.length;
+    const ville = villes[Math.floor(i / 40)];
     return {
-      _id: new ObjectId(hexId(0x653000000000000000000001n + BigInt(index))),
-      visiteurId: visitor._id,
-      lieuId: place._id,
-      date: new Date(dateAnchor - ((index * 13) % 730) * 86400000),
-      note: 1 + ((index * 29 + Math.floor(index / 7)) % 5)
+      _id: identifiant("65b0", i + 1), nom: `${types[categorie]} ${ville} ${String((i % 40) + 1).padStart(2, "0")}`,
+      ville, categorieId: categories[categorie]._id, description: "Lieu fictif du jeu synthétique."
     };
   });
-  for (let offset = 0; offset < visits.length; offset += 1000) {
-    await db.collection("visites").bulkWrite(
-      visits.slice(offset, offset + 1000).map(item => ({
-        updateOne: { filter: { _id: item._id }, update: { $set: item }, upsert: true }
-      })),
-      { ordered: false }
-    );
-  }
-
-  const proximities = [];
-  for (let index = 0; index < places.length - 1; index++) {
-    if (places[index].ville === places[index + 1].ville) {
-      proximities.push({
-        _id: new ObjectId(hexId(0x654000000000000000000001n + BigInt(index))),
-        lieuAId: places[index]._id,
-        lieuBId: places[index + 1]._id
-      });
+  // Chaque visiteur fréquente un sous-ensemble de lieux : il reste donc des découvertes à proposer.
+  const habitudes = visiteurs.map(() => Array.from({ length: 18 }, () => tirer(lieux)));
+  const ancre = Date.UTC(2026, 11, 14);
+  const visites = Array.from({ length: 20000 }, (_, i) => {
+    const v = Math.floor(hasard() * visiteurs.length);
+    return {
+      _id: identifiant("65d0", i + 1), visiteurId: visiteurs[v]._id, lieuId: tirer(habitudes[v])._id,
+      date: new Date(ancre - Math.floor(hasard() * 730) * 86400000), note: 1 + Math.floor(hasard() * 5)
+    };
+  });
+  const proximites = [];
+  for (let i = 0; i < lieux.length; i++) {
+    for (const saut of [1, 5]) {
+      if (lieux[i + saut]?.ville === lieux[i].ville && (saut === 1 || i % 3 === 0)) {
+        proximites.push({ _id: identifiant("65e0", proximites.length + 1), lieuAId: lieux[i]._id, lieuBId: lieux[i + saut]._id });
+      }
     }
   }
-  await db.collection("proximites").bulkWrite(proximities.map(item => ({
-    updateOne: { filter: { _id: item._id }, update: { $set: item }, upsert: true }
-  })), { ordered: false });
 
-  const couples = new Map();
-  for (const visit of visits) {
-    const key = `${visit.visiteurId}:${visit.lieuId}`;
-    if (!couples.has(key)) couples.set(key, { visiteurId: visit.visiteurId, lieuId: visit.lieuId });
+  // $setOnInsert : relancer le script ne duplique rien et n'écrase aucune saisie.
+  for (const [collection, documents] of Object.entries({ categories, visiteurs, lieux, visites, proximites })) {
+    for (let debut = 0; debut < documents.length; debut += 1000) {
+      await db.collection(collection).bulkWrite(documents.slice(debut, debut + 1000).map(doc => {
+        const { _id, ...reste } = doc;
+        const filter = collection === "visites" ? { _id, visiteurId: doc.visiteurId } : { _id };
+        const { visiteurId, ...autres } = reste;
+        return { updateOne: { filter, update: { $setOnInsert: collection === "visites" ? autres : reste }, upsert: true } };
+      }), { ordered: false });
+    }
   }
-  const syncRows = [
-    ...categories.map(item => ({ typeEntite: "Categorie", entiteId: item._id.toString(), operation: "upsert", refs: {} })),
-    ...visitors.map(item => ({ typeEntite: "Visiteur", entiteId: item._id.toString(), operation: "upsert", refs: {} })),
-    ...places.map(item => ({ typeEntite: "Lieu", entiteId: item._id.toString(), operation: "upsert", refs: { categorieId: item.categorieId.toString() } })),
-    ...proximities.map(item => ({ typeEntite: "Proximite", entiteId: item._id.toString(), operation: "upsert", refs: { lieuAId: item.lieuAId.toString(), lieuBId: item.lieuBId.toString() } })),
-    ...[...couples.values()].map(item => ({
-      typeEntite: "Visite",
-      entiteId: `${item.visiteurId}:${item.lieuId}`,
-      type: "visite.recalculer",
-      visiteurId: item.visiteurId.toString(),
-      lieuId: item.lieuId.toString(),
-      operation: "upsert",
-      refs: { visiteurId: item.visiteurId.toString(), lieuId: item.lieuId.toString() }
-    }))
-  ].map((item, index) => ({
-    ...item, version: index + 1, etat: "pending", status: "pending",
-    seedDataset: "synthetic-v1", dateModification: new Date(), createdAt: new Date()
-  }));
-  for (let offset = 0; offset < syncRows.length; offset += 1000) {
-    await db.collection("sync").bulkWrite(syncRows.slice(offset, offset + 1000).map(item => ({
-      updateOne: {
-        filter: { seedDataset: item.seedDataset, typeEntite: item.typeEntite, entiteId: item.entiteId },
-        update: { $set: item },
-        upsert: true
-      }
-    })), { ordered: false });
-  }
-
-  return { categories: categories.length, visiteurs: visitors.length, lieux: places.length, visites: visits.length, proximites: proximities.length };
+  const operations = await enfilerToutLeGraphe();
+  return {
+    categories: categories.length, visiteurs: visiteurs.length, lieux: lieux.length,
+    visites: visites.length, proximites: proximites.length, operationsGraphe: operations
+  };
 }
