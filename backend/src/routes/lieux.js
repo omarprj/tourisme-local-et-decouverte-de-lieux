@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { db, transaction, verrouiller } from "../db.js";
 import { asyncHandler, HttpError } from "../errors.js";
-import { echapperRegex, lireId, lireTexte } from "../lib/validation.js";
+import { echapperRegex, lireCoordonnee, lireId, lireTexte } from "../lib/validation.js";
+import { ficheLieu } from "../services/dashboardService.js";
 import { enfiler } from "../services/syncQueue.js";
 
 const router = Router();
@@ -14,6 +15,13 @@ function lireChamps(body = {}, partiel = false) {
   if (!partiel || body.categorieId !== undefined) champs.categorieId = lireId(body.categorieId, "Catégorie");
   if (!partiel || body.description !== undefined) {
     champs.description = lireTexte(body.description, "Description", { max: 500, facultatif: true });
+  }
+  if (!partiel || body.latitude !== undefined || body.longitude !== undefined) {
+    champs.latitude = lireCoordonnee(body.latitude, "Latitude", 90);
+    champs.longitude = lireCoordonnee(body.longitude, "Longitude", 180);
+    if ((champs.latitude === null) !== (champs.longitude === null)) {
+      throw new HttpError(400, "Indiquez la latitude et la longitude, ou aucune des deux.");
+    }
   }
   return champs;
 }
@@ -29,6 +37,8 @@ router.get("/", asyncHandler(async (req, res) => {
   if (req.query.recherche) filtre.nom = { $regex: echapperRegex(req.query.recherche), $options: "i" };
   res.json(await lieux().find(filtre, { projection: { verrou: 0 } }).sort({ ville: 1, nom: 1 }).toArray());
 }));
+
+router.get("/:id/fiche", asyncHandler(async (req, res) => res.json(await ficheLieu(req.params.id))));
 
 router.post("/", asyncHandler(async (req, res) => {
   const champs = lireChamps(req.body);

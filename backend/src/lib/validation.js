@@ -15,6 +15,14 @@ export function lireTexte(valeur, libelle, { max = 120, facultatif = false } = {
   return texte;
 }
 
+// Coordonnée facultative : null si elle est vide.
+export function lireCoordonnee(valeur, libelle, max) {
+  if (valeur === undefined || valeur === null || valeur === "") return null;
+  const nombre = Number(valeur);
+  if (!Number.isFinite(nombre) || Math.abs(nombre) > max) throw new HttpError(400, `${libelle} invalide.`);
+  return nombre;
+}
+
 export function lireEmail(valeur) {
   const email = lireTexte(valeur, "E-mail", { max: 200 }).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "E-mail invalide.");

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { ObjectId } from "mongodb";
 import { db } from "./db.js";
 import { enfilerToutLeGraphe } from "./services/syncQueue.js";
@@ -45,44 +46,86 @@ function aleatoire(graine) {
   };
 }
 
+const CATEGORIES = ["Musées", "Histoire", "Nature", "Panoramas", "Plages", "Gastronomie", "Cafés", "Souks et artisanat", "Hébergement", "Incontournables"];
+const PRENOMS = ["Yassine", "Salma", "Mehdi", "Imane", "Omar", "Khadija", "Hamza", "Nadia", "Anas", "Hajar", "Karim", "Zineb", "Reda", "Meryem", "Ayoub", "Houda", "Soufiane", "Asmae", "Bilal", "Ghita", "Ilyas", "Loubna", "Adil", "Samira", "Tarik"];
+const NOMS = ["Alaoui", "Bennani", "Tazi", "El Fassi", "Berrada", "Chraibi", "Idrissi", "Lahlou", "Amrani", "Kettani", "Benjelloun", "Sqalli", "Ouazzani", "Mansouri", "Rachidi", "Naciri", "Filali", "Zeroual", "Hakimi", "Saidi"];
+// Fréquentation relative de chaque mois : pics au printemps et en été.
+const SAISON = [0.55, 0.6, 0.8, 1, 0.95, 0.85, 1.1, 1.2, 0.85, 0.9, 0.65, 0.75];
+const PROXIMITES = 253;
+
+function distanceKm(a, b) {
+  const rad = degres => degres * Math.PI / 180;
+  const h = Math.sin(rad(b.latitude - a.latitude) / 2) ** 2 +
+    Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+
+// Relie chaque lieu à son plus proche voisin, puis ajoute les paires les plus courtes.
+function relierProches(lieux) {
+  const paires = [];
+  lieux.forEach((a, i) => lieux.forEach((b, j) => {
+    if (i < j && a.ville === b.ville) paires.push({ i, j, km: distanceKm(a, b) });
+  }));
+  paires.sort((x, y) => x.km - y.km || x.i - y.i || x.j - y.j);
+  const relies = new Set();
+  const premieres = paires.filter(({ i, j }) => {
+    const utile = !relies.has(i) || !relies.has(j);
+    if (utile) { relies.add(i); relies.add(j); }
+    return utile;
+  });
+  const choisies = new Set(premieres);
+  const degre = new Map();
+  const compter = ({ i, j }) => [i, j].forEach(x => degre.set(x, (degre.get(x) ?? 0) + 1));
+  premieres.forEach(compter);
+  for (const paire of paires) {
+    if (choisies.size >= PROXIMITES) break;
+    if (choisies.has(paire) || degre.get(paire.i) >= 4 || degre.get(paire.j) >= 4) continue;
+    choisies.add(paire);
+    compter(paire);
+  }
+  return [...choisies];
+}
+
+// Lieux réels (voir src/data/lieux.json) ; visiteurs, visites et notes entièrement simulés.
 export async function seedLargeDemo() {
   const hasard = aleatoire(2026);
-  const tirer = liste => liste[Math.floor(hasard() * liste.length)];
-  const noms = ["Culture", "Nature", "Gastronomie", "Sport", "Plage", "Art", "Histoire", "Famille", "Artisanat", "Bien-être"];
-  const villes = ["Casablanca", "Rabat", "Marrakech", "Fès", "Tanger"];
-  const types = ["Musée", "Parc", "Table", "Complexe", "Plage", "Atelier", "Palais", "Espace", "Souk", "Hammam"];
-
-  const existantes = new Map((await db.collection("categories").find({ nom: { $in: noms } }).toArray()).map(c => [c.nom, c._id]));
-  const categories = noms.map((nom, i) => ({ _id: existantes.get(nom) ?? identifiant("65c0", i + 1), nom }));
-  const visiteurs = Array.from({ length: 500 }, (_, i) => ({
-    _id: identifiant("65a0", i + 1), nom: `Visiteur ${String(i + 1).padStart(3, "0")}`, email: `visiteur${i + 1}@example.com`
-  }));
-  const lieux = Array.from({ length: 200 }, (_, i) => {
-    const categorie = i % noms.length;
-    const ville = villes[Math.floor(i / 40)];
-    return {
-      _id: identifiant("65b0", i + 1), nom: `${types[categorie]} ${ville} ${String((i % 40) + 1).padStart(2, "0")}`,
-      ville, categorieId: categories[categorie]._id, description: "Lieu fictif du jeu synthétique."
-    };
+  const tirerPondere = (liste, poids) => {
+    let reste = hasard() * poids.reduce((s, p) => s + p, 0);
+    return liste[Math.max(0, poids.findIndex(p => (reste -= p) < 0))];
+  };
+  const catalogue = JSON.parse(await readFile(new URL("./data/lieux.json", import.meta.url), "utf8"));
+  const existantes = new Map((await db.collection("categories").find({ nom: { $in: CATEGORIES } }).toArray()).map(c => [c.nom, c._id]));
+  const categories = CATEGORIES.map((nom, i) => ({ _id: existantes.get(nom) ?? identifiant("65c0", i + 1), nom }));
+  const idCategorie = new Map(categories.map(c => [c.nom, c._id]));
+  const lieux = catalogue.map(({ categorie, attrait, ...lieu }, i) => ({ _id: identifiant("65b0", i + 1), ...lieu, categorieId: idCategorie.get(categorie) }));
+  const visiteurs = Array.from({ length: 500 }, (_, i) => {
+    const prenom = PRENOMS[i % PRENOMS.length], nom = NOMS[Math.floor(i / PRENOMS.length)];
+    return { _id: identifiant("65a0", i + 1), nom: `${prenom} ${nom}`, email: `${prenom}.${nom}@example.com`.toLowerCase().replace(/ /g, "") };
   });
-  // Chaque visiteur fréquente un sous-ensemble de lieux : il reste donc des découvertes à proposer.
-  const habitudes = visiteurs.map(() => Array.from({ length: 18 }, () => tirer(lieux)));
-  const ancre = Date.UTC(2026, 11, 14);
+  const indices = catalogue.map((_, i) => i);
+  // Chaque visiteur a trois catégories préférées et fréquente 18 lieux : il reste donc des découvertes à proposer.
+  const profils = visiteurs.map(() => {
+    const gouts = new Set(Array.from({ length: 3 }, () => CATEGORIES[Math.floor(hasard() * CATEGORIES.length)]));
+    const poids = catalogue.map(l => l.attrait ** 2 * (gouts.has(l.categorie) ? 4 : 1));
+    return { gouts, lieux: Array.from({ length: 18 }, () => tirerPondere(indices, poids)) };
+  });
+  const ancre = Date.UTC(2026, 11, 28);
+  const jours = Array.from({ length: 730 }, (_, i) => new Date(ancre - i * 86400000));
+  const cumul = [];
+  // Tendance légèrement croissante, saisonnalité et week-ends plus chargés.
+  jours.forEach((jour, i) => cumul.push((cumul[i - 1] ?? 0) +
+    SAISON[jour.getUTCMonth()] * (1.25 - i / 1460) * ([0, 6].includes(jour.getUTCDay()) ? 1.6 : 1)));
   const visites = Array.from({ length: 20000 }, (_, i) => {
     const v = Math.floor(hasard() * visiteurs.length);
+    const l = profils[v].lieux[Math.floor(hasard() * 18)];
+    const seuil = hasard() * cumul.at(-1);
+    const moyenne = 2.2 + catalogue[l].attrait * 1.3 + (profils[v].gouts.has(catalogue[l].categorie) ? 0.9 : 0);
     return {
-      _id: identifiant("65d0", i + 1), visiteurId: visiteurs[v]._id, lieuId: tirer(habitudes[v])._id,
-      date: new Date(ancre - Math.floor(hasard() * 730) * 86400000), note: 1 + Math.floor(hasard() * 5)
+      _id: identifiant("65d0", i + 1), visiteurId: visiteurs[v]._id, lieuId: lieux[l]._id,
+      date: jours[cumul.findIndex(x => x > seuil)], note: Math.min(5, Math.max(1, Math.round(moyenne + (hasard() + hasard() - 1) * 1.9)))
     };
   });
-  const proximites = [];
-  for (let i = 0; i < lieux.length; i++) {
-    for (const saut of [1, 5]) {
-      if (lieux[i + saut]?.ville === lieux[i].ville && (saut === 1 || i % 3 === 0)) {
-        proximites.push({ _id: identifiant("65e0", proximites.length + 1), lieuAId: lieux[i]._id, lieuBId: lieux[i + saut]._id });
-      }
-    }
-  }
+  const proximites = relierProches(lieux).map(({ i, j }, n) => ({ _id: identifiant("65e0", n + 1), lieuAId: lieux[i]._id, lieuBId: lieux[j]._id }));
 
   // $setOnInsert : relancer le script ne duplique rien et n'écrase aucune saisie.
   for (const [collection, documents] of Object.entries({ categories, visiteurs, lieux, visites, proximites })) {

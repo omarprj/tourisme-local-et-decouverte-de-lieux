@@ -5,7 +5,7 @@ Projet de persistance polyglotte : **MongoDB** (source de référence, cluster s
 
 | Couche | Technologie |
 | --- | --- |
-| Interface | React 18, Vite, servie par nginx |
+| Interface | React 18, Vite, Leaflet (carte), servie par nginx |
 | API | Node.js 22, Express |
 | Documents | MongoDB 7 : `mongos`, 3 serveurs de configuration, 2 shards de 3 membres |
 | Graphe | Neo4j 5 (Neo4j Desktop), accès Bolt |
@@ -33,7 +33,7 @@ cd ..\frontend ; npm ci ; npm run dev          # terminal 3 : l'interface
 
 | Commande | Effet |
 | --- | --- |
-| `npm run seed:large` | ajoute le jeu synthétique reproductible : 500 visiteurs, 200 lieux, 10 catégories, 253 proximités, 20 000 visites |
+| `npm run seed:large` | ajoute le jeu de démonstration reproductible : 200 lieux réels dans 10 villes, 500 visiteurs fictifs, 10 catégories, 253 proximités, 20 000 visites simulées |
 | `npm run import:graph` | reconstruit le graphe Neo4j depuis MongoDB, sans doublons |
 | `npm run explain` | compare les requêtes avec et sans index, et affiche la répartition par shard |
 | `npm test` | tests d'intégration (backend, MongoDB et Neo4j démarrés) |
@@ -42,14 +42,24 @@ Avec Docker : `docker compose exec backend npm run seed:large`.
 
 ## Modèle de données
 
-**MongoDB** (`g08_tourisme`) : `visiteurs`, `categories`, `lieux`, `visites`, `proximites`, `sync` (opérations à appliquer au graphe), `compteurs` et `meta`.
+**MongoDB** (`g08_tourisme`) : `visiteurs`, `categories`, `lieux`, `visites`, `proximites`, `sync` (opérations à appliquer au graphe), `compteurs`, `meta` et `utilisateurs` (comptes).
 
 **Neo4j** : `(Visiteur)-[:A_VISITE {nombreVisites, dateDerniereVisite, note}]->(Lieu)-[:APPARTIENT_A]->(Categorie)` et `(Lieu)-[:PROCHE_DE]->(Lieu)`, avec une contrainte d'unicité sur `id` pour chaque label.
 
 ## Ce que montre l'interface
 
-- **Découvertes** : chaque suggestion indique le lieu apprécié qui l'a motivée, et un dessin du voisinage Neo4j du visiteur.
-- **Supervision** : visites par shard, comparaison des effectifs MongoDB / Neo4j, synchronisation en attente, reconstruction du graphe et mesure de l'effet des index.
+- **Tableau de bord** : indicateurs comparés à la période précédente, visites par mois, par catégorie, par ville et par note, classements, exports CSV.
+- **Carte** : lieux géolocalisés sur OpenStreetMap, filtres par ville et par catégorie, liens de proximité.
+- **Découvertes** : suggestions Neo4j avec le lieu apprécié qui les motive, dessin du graphe d'un visiteur, lieux à un ou deux liens, comparaison de deux visiteurs.
+- **Fiches** : chaque lieu et chaque visiteur a une fiche avec ses statistiques, ses proximités ou ses suggestions.
+- **Supervision** : architecture, visites par shard, comparaison des effectifs MongoDB / Neo4j, synchronisation en attente, reconstruction du graphe et mesure de l'effet des index.
+- Recherche globale avec `Ctrl+K`, thème clair ou sombre, affichage adapté au téléphone.
+
+## Données de démonstration et licences
+
+Les noms, positions et descriptions des lieux sont réels (`backend/src/data/lieux.json`) : © contributeurs [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL), textes de [Wikipédia](https://fr.wikipedia.org) (CC BY-SA 4.0) ou rédigés par l'équipe. **Les visiteurs, les visites et les notes sont simulés** et ne reflètent aucun avis réel.
+
+Photo de connexion : [Jemaa el-Fna](https://commons.wikimedia.org/wiki/File:Jemaa_el-Fnaa_Marrakech_at_sunset.jpg), par Herokk (CC BY-SA 4.0). Le fond de carte et ses tuiles demandent une connexion Internet.
 
 ## Sharding et index
 
@@ -75,6 +85,11 @@ Chaque modification métier et son opération `sync` sont écrites dans la même
 
 Si Neo4j est arrêté, le catalogue, les visites et les statistiques restent utilisables. Les opérations restent en attente (`etat` : `pending` ou `error`) et sont reprises automatiquement. L'interface affiche leur nombre et la date de la dernière synchronisation réussie.
 
+## Comptes
+
+- **Administrateur** : défini par `APP_ADMIN_EMAIL` et `APP_ADMIN_PASSWORD`, tous les droits.
+- **Membre** : créé depuis la page d'inscription (`utilisateurs` dans MongoDB, mot de passe haché avec scrypt). Il consulte, ajoute et modifie ; il ne peut ni supprimer ni reconstruire le graphe.
+
 ## Règles métier
 
 - note entière de 1 à 5, date de visite non future (fuseau `Africa/Casablanca`) ;
@@ -93,14 +108,16 @@ Les données initiales reprennent le cahier des charges : L1 (musée), L2 (jardi
 
 ## API
 
-Toutes les routes, sauf `/api/health` et `/api/auth/login`, exigent `Authorization: Bearer <jeton>`.
+Toutes les routes, sauf `/api/health`, `/api/auth/login` et `/api/auth/register`, exigent `Authorization: Bearer <jeton>`.
 
 | Route | Méthodes |
 | --- | --- |
-| `/api/auth/login` | POST |
+| `/api/auth/login`, `/api/auth/register` | POST |
+| `/api/auth/compte` (supprime son propre compte) | DELETE |
 | `/api/visiteurs`, `/api/categories`, `/api/lieux`, `/api/visites` | GET, POST, PATCH `/:id`, DELETE `/:id` |
+| `/api/lieux/:id/fiche`, `/api/visiteurs/activite` | GET |
 | `/api/proximites` | GET, POST, DELETE `/:id` |
-| `/api/dashboard`, `/api/dashboard/export-*.csv` | GET |
+| `/api/dashboard`, `/api/dashboard/synthese`, `/api/dashboard/export-*.csv` | GET |
 | `/api/dashboard/neo4j` | POST |
 | `/api/sync` | GET |
 | `/api/dashboard/graphe/:visiteurId` | GET |
@@ -109,4 +126,4 @@ Toutes les routes, sauf `/api/health` et `/api/auth/login`, exigent `Authorizati
 
 ## Limites
 
-Projet de développement local : MongoDB sans authentification (ports liés à `127.0.0.1`), un seul compte d'administration (blocage de 5 minutes après 5 échecs), pas de HTTPS.
+Projet de développement local : MongoDB sans authentification (ports liés à `127.0.0.1`), inscription ouverte sans vérification de l'e-mail, blocage de 5 minutes après 5 échecs de connexion, pas de HTTPS.

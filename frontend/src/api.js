@@ -3,8 +3,15 @@ const CLE = "tourisme-jeton";
 export const jeton = {
   lire: () => sessionStorage.getItem(CLE),
   ecrire: valeur => sessionStorage.setItem(CLE, valeur),
-  effacer: () => sessionStorage.removeItem(CLE)
+  effacer: () => { sessionStorage.removeItem(CLE); sessionStorage.removeItem("tourisme-utilisateur"); }
 };
+
+export const utilisateur = {
+  lire: () => JSON.parse(sessionStorage.getItem("tourisme-utilisateur") ?? "null"),
+  ecrire: valeur => sessionStorage.setItem("tourisme-utilisateur", JSON.stringify(valeur))
+};
+// Le serveur applique aussi cette règle : l'interface ne fait que masquer les actions interdites.
+export const estAdmin = () => utilisateur.lire()?.role === "admin";
 
 async function requete(url, { method = "GET", body } = {}) {
   const reponse = await fetch(`/api${url}`, {
@@ -15,7 +22,7 @@ async function requete(url, { method = "GET", body } = {}) {
     },
     body: body && JSON.stringify(body)
   });
-  if (reponse.status === 401 && url !== "/auth/login") {
+  if (reponse.status === 401 && !url.startsWith("/auth/")) {
     jeton.effacer();
     window.dispatchEvent(new Event("session-expiree"));
   }

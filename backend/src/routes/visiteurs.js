@@ -2,6 +2,7 @@ import { Router } from "express";
 import { db, transaction } from "../db.js";
 import { asyncHandler, HttpError } from "../errors.js";
 import { lireEmail, lireId, lireTexte } from "../lib/validation.js";
+import { activiteVisiteurs } from "../services/dashboardService.js";
 import { enfiler } from "../services/syncQueue.js";
 
 const router = Router();
@@ -11,6 +12,8 @@ const projection = { verrou: 0 };
 router.get("/", asyncHandler(async (_req, res) => {
   res.json(await visiteurs().find({}, { projection }).sort({ nom: 1 }).toArray());
 }));
+
+router.get("/activite", asyncHandler(async (_req, res) => res.json(await activiteVisiteurs())));
 
 router.post("/", asyncHandler(async (req, res) => {
   const donnees = { nom: lireTexte(req.body?.nom, "Nom"), email: lireEmail(req.body?.email) };

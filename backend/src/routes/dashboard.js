@@ -2,7 +2,7 @@ import { Router } from "express";
 import { asyncHandler, HttpError } from "../errors.js";
 import { lireId } from "../lib/validation.js";
 import { voisinage } from "../services/graph.js";
-import { csv, exporterVisites, lireFiltres, statistiques } from "../services/dashboardService.js";
+import { csv, exporterVisites, lireFiltres, statistiques, synthese } from "../services/dashboardService.js";
 import { decouvrir } from "../services/decouverteService.js";
 
 const router = Router();
@@ -14,6 +14,8 @@ function envoyerCsv(res, fichier, contenu) {
 }
 
 router.get("/", asyncHandler(async (req, res) => res.json(await statistiques(lireFiltres(req.query)))));
+
+router.get("/synthese", asyncHandler(async (req, res) => res.json(await synthese(lireFiltres(req.query)))));
 
 router.get("/export-visites.csv", asyncHandler(async (req, res) => {
   envoyerCsv(res, "visites.csv", await exporterVisites(lireFiltres(req.query)));

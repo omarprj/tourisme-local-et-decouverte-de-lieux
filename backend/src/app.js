@@ -1,7 +1,7 @@
 import express from "express";
 import { db } from "./db.js";
 import { asyncHandler, HttpError } from "./errors.js";
-import { exigerConnexion } from "./lib/auth.js";
+import { exigerConnexion, limiterMembres } from "./lib/auth.js";
 import authRouter from "./routes/auth.js";
 import categoriesRouter from "./routes/categories.js";
 import dashboardRouter from "./routes/dashboard.js";
@@ -23,7 +23,7 @@ app.get("/api/health", asyncHandler(async (_req, res) => {
   res.json({ status: "ok" });
 }));
 app.use("/api/auth", authRouter);
-app.use("/api", exigerConnexion);
+app.use("/api", exigerConnexion, limiterMembres);
 app.get("/api/sync", asyncHandler(async (_req, res) => res.json(await lireStatutSync())));
 app.use("/api/visiteurs", visiteursRouter);
 app.use("/api/categories", categoriesRouter);

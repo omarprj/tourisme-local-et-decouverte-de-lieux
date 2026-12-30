@@ -45,6 +45,85 @@ export async function statistiques({ debut, fin, lieu }) {
   return { visitesParMois, moyennesParLieu, totaux: Object.fromEntries(totaux) };
 }
 
+// Vue d'ensemble de la période : indicateurs comparés à la période précédente et répartitions.
+export async function synthese({ debut, fin, lieu }) {
+  const filtre = await filtreVisites(lieu);
+  const visites = db.collection("visites");
+  const duree = fin - debut + 86400000;
+  const precedente = { $gte: new Date(debut - duree), $lt: debut };
+  const indicateurs = async date => {
+    const [r] = await visites.aggregate([
+      { $match: { ...filtre, date } },
+      { $group: { _id: null, visites: { $sum: 1 }, moyenne: { $avg: "$note" }, visiteurs: { $addToSet: "$visiteurId" }, lieux: { $addToSet: "$lieuId" } } },
+      { $project: { _id: 0, visites: 1, moyenne: { $round: ["$moyenne", 2] }, visiteurs: { $size: "$visiteurs" }, lieux: { $size: "$lieux" } } }
+    ]).toArray();
+    return r ?? { visites: 0, moyenne: null, visiteurs: 0, lieux: 0 };
+  };
+  const periode = { ...filtre, date: { $gte: debut, $lte: fin } };
+  const [actuel, avant, parLieu, notes, lieux, categories] = await Promise.all([
+    indicateurs(periode.date),
+    indicateurs(precedente),
+    visites.aggregate([{ $match: periode }, { $group: { _id: "$lieuId", visites: { $sum: 1 }, somme: { $sum: "$note" } } }]).toArray(),
+    visites.aggregate([{ $match: periode }, { $group: { _id: "$note", visites: { $sum: 1 } } }]).toArray(),
+    db.collection("lieux").find({}, { projection: { nom: 1, ville: 1, categorieId: 1 } }).toArray(),
+    db.collection("categories").find({}, { projection: { nom: 1 } }).toArray()
+  ]);
+  const lieuParId = new Map(lieux.map(l => [String(l._id), l]));
+  const nomCategorie = new Map(categories.map(c => [String(c._id), c.nom]));
+  const regrouper = cle => {
+    const groupes = new Map();
+    for (const x of parLieu) {
+      const l = lieuParId.get(String(x._id));
+      if (!l) continue;
+      const nom = cle(l);
+      const g = groupes.get(nom) ?? { nom, visites: 0, somme: 0 };
+      g.visites += x.visites;
+      g.somme += x.somme;
+      groupes.set(nom, g);
+    }
+    return [...groupes.values()].map(({ somme, ...g }) => ({ ...g, moyenne: Math.round(somme / g.visites * 100) / 100 }))
+      .sort((a, b) => b.visites - a.visites || a.nom.localeCompare(b.nom));
+  };
+  return {
+    actuel,
+    precedent: avant,
+    parCategorie: regrouper(l => nomCategorie.get(String(l.categorieId)) ?? "Sans catégorie"),
+    parVille: regrouper(l => l.ville),
+    parNote: [5, 4, 3, 2, 1].map(note => ({ note, visites: notes.find(n => n._id === note)?.visites ?? 0 })),
+    lieuxFrequentes: parLieu.filter(x => lieuParId.has(String(x._id))).sort((a, b) => b.visites - a.visites).slice(0, 8).map(x => {
+      const l = lieuParId.get(String(x._id));
+      return { id: x._id, nom: l.nom, ville: l.ville, categorie: nomCategorie.get(String(l.categorieId)), visites: x.visites, moyenne: Math.round(x.somme / x.visites * 100) / 100 };
+    })
+  };
+}
+
+// Statistiques d'un lieu, toutes périodes confondues.
+export async function ficheLieu(id) {
+  const lieuId = lireId(id, "Lieu");
+  const lieu = await db.collection("lieux").findOne({ _id: lieuId }, { projection: { verrou: 0 } });
+  if (!lieu) throw new HttpError(404, "Lieu introuvable.");
+  const visites = db.collection("visites");
+  const [notes, recentes] = await Promise.all([
+    visites.aggregate([{ $match: { lieuId } }, { $group: { _id: "$note", visites: { $sum: 1 } } }]).toArray(),
+    visites.find({ lieuId }).sort({ date: -1, _id: -1 }).limit(6).toArray()
+  ]);
+  const noms = new Map((await db.collection("visiteurs").find({ _id: { $in: recentes.map(v => v.visiteurId) } }).toArray()).map(v => [String(v._id), v.nom]));
+  const total = notes.reduce((s, n) => s + n.visites, 0);
+  return {
+    lieu,
+    visites: total,
+    moyenne: total ? Math.round(notes.reduce((s, n) => s + n._id * n.visites, 0) / total * 100) / 100 : null,
+    parNote: [5, 4, 3, 2, 1].map(note => ({ note, visites: notes.find(n => n._id === note)?.visites ?? 0 })),
+    recentes: recentes.map(v => ({ id: v._id, visiteur: noms.get(String(v.visiteurId)), date: v.date, note: v.note }))
+  };
+}
+
+// Nombre de visites, note moyenne et dernière visite de chaque visiteur.
+export const activiteVisiteurs = () => db.collection("visites").aggregate([
+  { $group: { _id: "$visiteurId", visites: { $sum: 1 }, moyenne: { $avg: "$note" }, derniere: { $max: "$date" } } },
+  { $set: { moyenne: { $round: ["$moyenne", 2] } } }
+]).toArray();
+
 const cellule = valeur => {
   const texte = String(valeur ?? "");
   // Neutralise les formules à l'ouverture dans un tableur.

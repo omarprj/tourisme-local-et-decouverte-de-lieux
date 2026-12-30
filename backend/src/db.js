@@ -9,6 +9,7 @@ export async function connectDb() {
   await client.connect();
   db = client.db("g08_tourisme");
   await Promise.all([
+    db.collection("utilisateurs").createIndex({ email: 1 }, { unique: true }),
     db.collection("visiteurs").createIndex({ email: 1 }, { unique: true }),
     db.collection("categories").createIndex({ nom: 1 }, { unique: true }),
     db.collection("lieux").createIndex({ ville: 1, nom: 1 }),
