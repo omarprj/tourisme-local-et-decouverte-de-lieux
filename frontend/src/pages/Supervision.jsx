@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { CircleCheck, Gauge, HardDrive, RefreshCw, Server, Settings2, TriangleAlert, Waypoints } from "lucide-react";
-import { api, estAdmin } from "../api.js";
+import { CircleCheck, Gauge, HardDrive, RefreshCw, RotateCcw, Server, Settings2, TriangleAlert, Waypoints } from "lucide-react";
+import { afficherMoment, api, estAdmin } from "../api.js";
 import { Chargement, Entete, Modal, Source, useNotifier } from "../ui.jsx";
 
 const nombre = n => n.toLocaleString("fr-FR");
@@ -13,7 +13,7 @@ export default function Supervision() {
   const lire = () => api("/supervision").then(setEtat).catch(e => notifier(e.message, "erreur"));
   useEffect(() => {
     lire();
-    const minuterie = setInterval(lire, 5000);
+    const minuterie = setInterval(() => document.hidden || lire(), 5000);
     return () => clearInterval(minuterie);
   }, []);
   const lancer = action => action().catch(e => notifier(e.message, "erreur"));
@@ -21,6 +21,10 @@ export default function Supervision() {
     setConfirmation(false);
     const { operations } = await api("/supervision/reconstruire", { method: "POST" });
     notifier(`${nombre(operations)} opérations mises en file.`);
+    await lire();
+  });
+  const relancer = () => lancer(async () => {
+    notifier(`${nombre((await api("/supervision/relancer", { method: "POST" })).relancees)} opération(s) relancée(s).`);
     await lire();
   });
   const mesurer = () => lancer(async () => setMesures(await api("/supervision/index")));
@@ -32,7 +36,6 @@ export default function Supervision() {
     <Entete titre="Supervision" texte="Cluster MongoDB, graphe Neo4j et synchronisation entre les deux.">{estAdmin() && <button onClick={() => setConfirmation(true)} disabled={etat.sync.enAttente > 0 || !etat.neo4jDisponible}><RefreshCw size={16} aria-hidden="true" />Reconstruire le graphe</button>}</Entete>
     <div className="pile">
       {!etat.neo4jDisponible && <p className="alerte">Neo4j est indisponible. La gestion continue dans MongoDB ; les opérations seront reprises automatiquement.</p>}
-      {etat.sync.derniereErreur && <p className="alerte">Dernière erreur de synchronisation : {etat.sync.derniereErreur}</p>}
       <article className="panneau"><h2>Architecture de la plateforme</h2><p className="aide">Chaque écriture va dans MongoDB, puis une file la recopie dans Neo4j.</p>
         <div className="architecture">
           <div className="bloc"><Server size={20} aria-hidden="true" /><strong>API Node.js</strong><small>Express</small></div>
@@ -57,6 +60,15 @@ export default function Supervision() {
           <thead><tr><th>Élément</th><th>MongoDB</th><th>Neo4j</th></tr></thead>
           <tbody>{etat.coherence.map(l => <tr key={l.element}><td>{l.element}</td><td data-titre="MongoDB">{nombre(l.mongodb)}</td><td data-titre="Neo4j" className={l.mongodb === l.neo4j ? "" : "ecart"}>{l.neo4j === null ? "—" : nombre(l.neo4j)}</td></tr>)}</tbody>
         </table></div>
+      </article>
+      <article className="panneau">
+        <h2>Suivi de la synchronisation</h2><p className="aide">Une opération en échec est réessayée {etat.sync.essaisMax} fois, avec une attente de plus en plus longue, puis mise de côté sans bloquer les autres.</p>
+        <dl className="mini quatre"><div><dt>En attente</dt><dd>{nombre(etat.sync.enAttente)}</dd></div><div><dt>À réessayer</dt><dd>{nombre(etat.sync.aReprendre)}</dd></div><div><dt>Abandonnées</dt><dd className={etat.sync.echecs ? "ecart" : ""}>{nombre(etat.sync.echecs)}</dd></div><div><dt>Retard</dt><dd>{nombre(etat.sync.retardSecondes)} s</dd></div></dl>
+        <p className="aide">Dernière réussite : {afficherMoment(etat.sync.derniereReussite)}. {nombre(etat.sync.reussies7Jours)} opérations réussies gardées en historique (7 jours au maximum).</p>
+        {etat.sync.panne && <p className="alerte">Neo4j injoignable depuis {afficherMoment(etat.sync.panne.depuis)} : {etat.sync.panne.message}</p>}
+        {etat.sync.erreurs.length > 0 && <><div className="defilement"><table><thead><tr><th>Version</th><th>Élément</th><th>État</th><th>Essais</th><th>Erreur</th></tr></thead>
+          <tbody>{etat.sync.erreurs.map(e => <tr key={e._id}><td>{e.version}</td><td data-titre="Élément">{e.typeEntite}</td><td data-titre="État">{e.etat === "echec" ? "abandonnée" : "à réessayer"}</td><td data-titre="Essais">{e.tentatives}</td><td data-titre="Erreur">{e.erreur}</td></tr>)}</tbody></table></div>
+          <button className="secondaire" onClick={relancer}><RotateCcw size={16} aria-hidden="true" />Relancer ces opérations</button></>}
       </article>
       <article className="panneau">
         <h2>Effet des index</h2>

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { ArrowDownRight, ArrowUpRight, CalendarCheck, Download, MapPin, Minus, Star, Users } from "lucide-react";
-import { jourLocal, telecharger } from "../api.js";
+import { ArrowDownRight, ArrowUpRight, CalendarCheck, Download, FileText, MapPin, Minus, Star, Users } from "lucide-react";
+import { estAdmin, jourLocal, telecharger } from "../api.js";
 import { apparence } from "../categories.jsx";
 import { Barres, CourbeMois, Donnees, RepartitionNotes, nomMois } from "../charts.jsx";
 import { Chargement, Entete, Etoiles, Source, Vide, useDonnees, useNotifier } from "../ui.jsx";
@@ -31,17 +31,19 @@ export default function Dashboard({ ouvrirLieu }) {
   const [donnees] = useDonnees(`/dashboard?${requete}`, `/dashboard/synthese?${requete}`);
   if (!donnees || !catalogue) return <Chargement />;
   const [lieux, categories] = catalogue;
-  const [{ visitesParMois, moyennesParLieu }, s] = donnees;
+  const [{ visitesParMois, moyennesParLieu, totaux }, s] = donnees;
   const villes = [...new Set(lieux.map(l => l.ville))].sort((a, b) => a.localeCompare(b));
   const champ = nom => ({ value: filtres[nom], onChange: e => setFiltres({ ...filtres, [nom]: e.target.value }) });
-  const exporter = type => telecharger(`/dashboard/export-${type}.csv?${requete}`, `${type}.csv`).catch(e => notifier(e.message, "erreur"));
+  const exporter = (type, format = "csv") => telecharger(`/dashboard/export-${type}.${format}?${requete}`, `${type}.${format}`).catch(e => notifier(e.message, "erreur"));
   const finMois = new Date(filtres.fin); finMois.setDate(finMois.getDate() + 1);
   const mieuxNotes = moyennesParLieu.filter(l => l.count >= 10).slice(0, 8);
   return <>
     <Entete titre="Tableau de bord" texte="Fréquentation et satisfaction. Les visites et les notes de démonstration sont simulées.">
+      {estAdmin() && <><button onClick={() => exporter("statistiques", "pdf")}><FileText size={16} aria-hidden="true" />Rapport PDF</button>
       <button className="secondaire" onClick={() => exporter("visites")}><Download size={16} aria-hidden="true" />Visites CSV</button>
-      <button className="secondaire" onClick={() => exporter("statistiques")}><Download size={16} aria-hidden="true" />Statistiques CSV</button>
+      <button className="secondaire" onClick={() => exporter("statistiques")}><Download size={16} aria-hidden="true" />Statistiques CSV</button></>}
     </Entete>
+    <dl className="mini totaux">{[["Lieux au catalogue", totaux.lieux], ["Visiteurs enregistrés", totaux.visiteurs], ["Visites au total", totaux.visites], ["Catégories", totaux.categories]].map(([t, n]) => <div key={t}><dt>{t}</dt><dd>{nombre(n)}</dd></div>)}</dl>
     <div className="panneau filtres">
       <label>Début<input type="date" {...champ("debut")} /></label>
       <label>Fin<input type="date" {...champ("fin")} /></label>

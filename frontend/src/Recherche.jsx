@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { api } from "./api.js";
+import { api, estAdmin } from "./api.js";
 import { apparence } from "./categories.jsx";
 import { Avatar } from "./ui.jsx";
 
@@ -14,7 +14,7 @@ export default function Recherche({ pages, onFermer, onLieu }) {
   const [base, setBase] = useState([[], [], []]);
   useEffect(() => {
     ref.current.showModal();
-    Promise.all([api("/lieux"), api("/visiteurs"), api("/categories")]).then(setBase).catch(() => {});
+    Promise.all([api("/lieux"), estAdmin() ? api("/visiteurs") : [], api("/categories")]).then(setBase).catch(() => {});
   }, []);
   const [lieux, visiteurs, categories] = base;
   const q = simple(texte.trim());
@@ -35,7 +35,7 @@ export default function Recherche({ pages, onFermer, onLieu }) {
     if (e.key === "Enter") { e.preventDefault(); choisir(resultats[index]); }
   }
   return <dialog ref={ref} className="recherche-globale" aria-label="Recherche" onCancel={e => { e.preventDefault(); onFermer(); }} onClick={e => e.target === ref.current && onFermer()}>
-    <div className="champ"><Search size={18} aria-hidden="true" /><input autoFocus placeholder="Un lieu, une ville, un visiteur…" aria-label="Rechercher partout" value={texte} onChange={e => { setTexte(e.target.value); setIndex(0); }} onKeyDown={clavier} /><kbd>Échap</kbd></div>
+    <div className="champ"><Search size={18} aria-hidden="true" /><input autoFocus placeholder={estAdmin() ? "Un lieu, une ville, un visiteur…" : "Un lieu, une ville, une page…"} aria-label="Rechercher partout" value={texte} onChange={e => { setTexte(e.target.value); setIndex(0); }} onKeyDown={clavier} /><kbd>Échap</kbd></div>
     <ul>{resultats.map((r, i) => <li key={r.cle}><button type="button" className={i === index ? "actif" : ""} onMouseEnter={() => setIndex(i)} onClick={() => choisir(r)}>{r.visuel}<span><strong>{r.titre}</strong><small>{r.detail}</small></span></button></li>)}
       {!resultats.length && <li className="vide">Aucun résultat pour « {texte} ».</li>}</ul>
   </dialog>;

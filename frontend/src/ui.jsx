@@ -24,10 +24,12 @@ export function Notifications({ children }) {
 export function useDonnees(...urls) {
   const notifier = useNotifier();
   const [donnees, setDonnees] = useState(null);
-  const recharger = useCallback(
-    () => Promise.all(urls.map(url => api(url))).then(setDonnees).catch(e => notifier(e.message, "erreur")),
-    [urls.join("|")]
-  );
+  const demande = useRef(0);
+  const recharger = useCallback(() => {
+    // Seule la dernière demande compte : une réponse lente ne remplace pas une plus récente.
+    const numero = ++demande.current;
+    return Promise.all(urls.map(url => api(url))).then(r => { if (numero === demande.current) setDonnees(r); }).catch(e => notifier(e.message, "erreur"));
+  }, [urls.join("|")]);
   useEffect(() => { recharger(); }, [recharger]);
   return [donnees, recharger];
 }
@@ -67,7 +69,7 @@ export function Modal({ titre, onFermer, children, large }) {
   </dialog>;
 }
 
-export function Formulaire({ titre, champs, initial = {}, onValider, onFermer }) {
+export function Formulaire({ titre, champs, initial = {}, onValider, onFermer, bouton = "Enregistrer", texte }) {
   const notifier = useNotifier();
   const [valeurs, setValeurs] = useState(() => Object.fromEntries(champs.map(c => [c.nom, initial[c.nom] ?? c.defaut ?? ""])));
   const [envoi, setEnvoi] = useState(false);
@@ -79,6 +81,7 @@ export function Formulaire({ titre, champs, initial = {}, onValider, onFermer })
   }
   return <Modal titre={titre} onFermer={onFermer}>
     <form onSubmit={soumettre}>
+      {texte && <p className="aide">{texte}</p>}
       {champs.map(({ nom, libelle, type = "text", options, facultatif, ...reste }) => {
         const commun = { value: valeurs[nom], required: !facultatif, onChange: e => setValeurs({ ...valeurs, [nom]: e.target.value }), ...reste };
         return <label key={nom}>{libelle}
@@ -86,22 +89,35 @@ export function Formulaire({ titre, champs, initial = {}, onValider, onFermer })
             : type === "textarea" ? <textarea {...commun} /> : <input type={type} {...commun} />}
         </label>;
       })}
-      <footer><button type="button" className="secondaire" onClick={onFermer}>Annuler</button><button disabled={envoi}>Enregistrer</button></footer>
+      <footer><button type="button" className="secondaire" onClick={onFermer}>Annuler</button><button disabled={envoi}>{envoi ? "Un instant…" : bouton}</button></footer>
     </form>
   </Modal>;
 }
 
-export function Confirmation({ message, onConfirmer, onFermer }) {
+export function Confirmation({ message, onConfirmer, onFermer, titre = "Confirmer la suppression", bouton = "Supprimer" }) {
   const notifier = useNotifier();
   async function confirmer() {
     try { await onConfirmer(); }
     catch (erreur) { notifier(erreur.message, "erreur"); }
     onFermer();
   }
-  return <Modal titre="Confirmer la suppression" onFermer={onFermer}>
+  return <Modal titre={titre} onFermer={onFermer}>
     <p>{message}</p>
-    <footer><button className="secondaire" onClick={onFermer}>Annuler</button><button className="danger" onClick={confirmer}>Supprimer</button></footer>
+    <footer><button className="secondaire" onClick={onFermer}>Annuler</button><button className="danger" onClick={confirmer}>{bouton}</button></footer>
   </Modal>;
+}
+
+// Pagination d'une liste découpée par le serveur.
+export function Pages({ page, pages, total, onPage }) {
+  return <div className="pagination"><span>{total.toLocaleString("fr-FR")} résultat(s)</span>
+    {pages > 1 && <div><button className="secondaire" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={16} aria-hidden="true" />Précédent</button><span>{page} / {pages}</span><button className="secondaire" disabled={page >= pages} onClick={() => onPage(page + 1)}>Suivant<ChevronRight size={16} aria-hidden="true" /></button></div>}</div>;
+}
+
+// Valeur stable : attend une courte pause dans la saisie avant d'interroger le serveur.
+export function useDiffere(valeur, delai = 300) {
+  const [stable, setStable] = useState(valeur);
+  useEffect(() => { const m = setTimeout(() => setStable(valeur), delai); return () => clearTimeout(m); }, [valeur, delai]);
+  return stable;
 }
 
 // Tableau avec recherche et pagination. colonnes : [titre, rendu, texte recherché]
@@ -136,9 +152,9 @@ export const Actions = ({ onModifier, onSupprimer, children, libelle = "Supprime
 export function EtatSync() {
   const [etat, setEtat] = useState(null);
   useEffect(() => {
-    const lire = () => api("/sync").then(setEtat).catch(() => setEtat(null));
+    const lire = () => document.hidden || api("/sync").then(setEtat).catch(() => setEtat(null));
     lire();
-    const minuterie = setInterval(lire, 5000);
+    const minuterie = setInterval(lire, 10000);
     return () => clearInterval(minuterie);
   }, []);
   if (!etat) return null;

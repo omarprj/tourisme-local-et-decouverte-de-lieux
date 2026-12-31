@@ -1,150 +1,141 @@
-import { useCallback, useEffect, useState } from "react";
-import { Activity, CalendarCheck, Compass, Eye, EyeOff, LayoutDashboard, LogOut, Map as IconeCarte, MapPinned, Menu, Moon, Route, Search, Sun, Users } from "lucide-react";
-import { api, jeton, utilisateur } from "./api.js";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Activity, CalendarCheck, CircleUser, Compass, Flag, Heart, House, LayoutDashboard, LogOut, Map as IconeCarte, MapPinned, Menu, Moon, Route, Search, SearchCheck, ShieldCheck, Sun, Users } from "lucide-react";
+import Acces, { Logo, VerifierEmail } from "./Acces.jsx";
+import { api, estAdmin, renouveler, session } from "./api.js";
+import Cloche from "./Cloche.jsx";
+import { FournisseurFavoris } from "./favoris.jsx";
 import FicheLieu from "./FicheLieu.jsx";
 import Recherche from "./Recherche.jsx";
-import CartePage from "./pages/CartePage.jsx";
-import Catalogue from "./pages/Catalogue.jsx";
-import Dashboard from "./pages/Dashboard.jsx";
-import Decouvertes from "./pages/Decouvertes.jsx";
-import Proximites from "./pages/Proximites.jsx";
-import Supervision from "./pages/Supervision.jsx";
-import Visiteurs from "./pages/Visiteurs.jsx";
-import Visites from "./pages/Visites.jsx";
-import { Avatar, EtatSync, Notifications } from "./ui.jsx";
+import { Avatar, Chargement, EtatSync, Notifications } from "./ui.jsx";
 
-const GROUPES = [
-  ["Explorer", [
-    ["dashboard", "Tableau de bord", LayoutDashboard, Dashboard],
-    ["carte", "Carte", IconeCarte, CartePage],
-    ["decouvertes", "Découvertes", Compass, Decouvertes]
-  ]],
-  ["Gérer", [
-    ["catalogue", "Lieux et catégories", MapPinned, Catalogue],
-    ["visiteurs", "Visiteurs", Users, Visiteurs],
-    ["visites", "Visites", CalendarCheck, Visites],
-    ["proximites", "Proximités", Route, Proximites]
-  ]],
-  ["Système", [["supervision", "Supervision", Activity, Supervision]]]
-];
-const PAGES = GROUPES.flatMap(([, pages]) => pages);
+// Chaque page est téléchargée à sa première ouverture.
+const P = {
+  accueil: ["Pour vous", House, lazy(() => import("./pages/Accueil.jsx"))],
+  dashboard: ["Tableau de bord", LayoutDashboard, lazy(() => import("./pages/Dashboard.jsx"))],
+  explorer: ["Explorer", SearchCheck, lazy(() => import("./pages/Explorer.jsx"))],
+  carte: ["Carte", IconeCarte, lazy(() => import("./pages/CartePage.jsx"))],
+  decouvertes: ["Découvertes", Compass, lazy(() => import("./pages/Decouvertes.jsx"))],
+  favoris: ["Mes favoris", Heart, lazy(() => import("./pages/Favoris.jsx"))],
+  "mes-visites": ["Mes visites", CalendarCheck, lazy(() => import("./pages/MesVisites.jsx"))],
+  profil: ["Mon profil", CircleUser, lazy(() => import("./pages/Profil.jsx"))],
+  catalogue: ["Lieux et catégories", MapPinned, lazy(() => import("./pages/Catalogue.jsx"))],
+  visiteurs: ["Visiteurs", Users, lazy(() => import("./pages/Visiteurs.jsx"))],
+  visites: ["Visites", CalendarCheck, lazy(() => import("./pages/Visites.jsx"))],
+  proximites: ["Proximités", Route, lazy(() => import("./pages/Proximites.jsx"))],
+  utilisateurs: ["Utilisateurs", ShieldCheck, lazy(() => import("./pages/Utilisateurs.jsx"))],
+  moderation: ["Signalements et avis", Flag, lazy(() => import("./pages/Moderation.jsx"))],
+  supervision: ["Supervision", Activity, lazy(() => import("./pages/Supervision.jsx"))]
+};
+const MENUS = {
+  visiteur: [["Découvrir", ["accueil", "explorer", "carte", "decouvertes"]], ["Mon espace", ["favoris", "mes-visites", "profil"]], ["Statistiques", ["dashboard"]]],
+  admin: [["Explorer", ["dashboard", "explorer", "carte", "decouvertes"]], ["Gérer", ["catalogue", "visiteurs", "visites", "proximites"]], ["Administration", ["utilisateurs", "moderation", "supervision", "profil"]]]
+};
+const menuActuel = () => MENUS[estAdmin() ? "admin" : "visiteur"];
 
-export const Logo = () => <img className="logo" src="/favicon.svg" alt="" width="40" height="40" />;
-
-// Connexion et inscription partagent le même écran.
-function Acces({ onConnecte }) {
-  const [inscription, setInscription] = useState(() => window.location.hash === "#inscription");
-  const [valeurs, setValeurs] = useState({ nom: "", email: "", password: "", confirmation: "" });
-  const [visible, setVisible] = useState(false);
-  const [erreur, setErreur] = useState("");
-  const [envoi, setEnvoi] = useState(false);
-  const champ = nom => ({ required: true, value: valeurs[nom], onChange: e => setValeurs({ ...valeurs, [nom]: e.target.value }) });
-  function basculer() {
-    window.history.replaceState(null, "", inscription ? "#" : "#inscription");
-    setInscription(!inscription);
-    setErreur("");
-    setValeurs({ ...valeurs, password: "", confirmation: "" });
-  }
-  async function soumettre(event) {
-    event.preventDefault();
-    if (inscription && valeurs.password !== valeurs.confirmation) return setErreur("Les deux mots de passe sont différents.");
-    setErreur("");
-    setEnvoi(true);
-    try {
-      const { nom, email, password } = valeurs;
-      const session = await api(inscription ? "/auth/register" : "/auth/login", { method: "POST", body: inscription ? { nom, email, password } : { email, password } });
-      jeton.ecrire(session.token);
-      utilisateur.ecrire(session.utilisateur);
-      window.location.hash = "dashboard";
-      onConnecte();
-    } catch (e) {
-      setErreur(e.message);
-      setEnvoi(false);
-    }
-  }
-  const type = visible ? "text" : "password";
-  return <main className="connexion">
-    <section className="affiche">
-      <div className="marque"><Logo /><strong>Tourisme local</strong></div>
-      <div>
-        <h1>Le Maroc, un lieu après l’autre.</h1>
-        <p>Gérez le catalogue et les visites, puis découvrez de nouveaux lieux à partir des goûts de chaque visiteur.</p>
-      </div>
-      <small>Photo : Jemaa el-Fna, Marrakech, par Herokk (CC BY-SA 4.0)</small>
-    </section>
-    <form onSubmit={soumettre} key={inscription ? "inscription" : "connexion"}>
-      <div><h2>{inscription ? "Créer un compte" : "Connexion"}</h2><p className="aide">{inscription ? "Vous pourrez consulter, ajouter et modifier. Les suppressions restent réservées à l’administrateur." : "Accédez à votre espace de gestion."}</p></div>
-      {inscription && <label>Nom complet<input autoComplete="name" maxLength={80} {...champ("nom")} /></label>}
-      <label>E-mail<input type="email" autoComplete="username" {...champ("email")} /></label>
-      <label>Mot de passe<span className="champ-secret"><input type={type} minLength={inscription ? 8 : undefined} autoComplete={inscription ? "new-password" : "current-password"} {...champ("password")} /><button type="button" className="icone" aria-label={visible ? "Masquer le mot de passe" : "Afficher le mot de passe"} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button></span>{inscription && <small>8 caractères au minimum.</small>}</label>
-      {inscription && <label>Confirmer le mot de passe<input type={type} autoComplete="new-password" {...champ("confirmation")} /></label>}
-      {erreur && <p className="erreur" role="alert">{erreur}</p>}
-      <button disabled={envoi}>{envoi ? "Un instant…" : inscription ? "Créer mon compte" : "Se connecter"}</button>
-      <p className="bascule">{inscription ? "Vous avez déjà un compte ?" : "Pas encore de compte ?"} <button type="button" className="discret" onClick={basculer}>{inscription ? "Se connecter" : "Créer un compte"}</button></p>
-    </form>
-  </main>;
-}
-
-// Adresse interne : #page ou #page/identifiant.
+// Adresse interne : #page ou #page/identifiant. #lieu/identifiant ouvre une fiche, par exemple depuis un lien partagé.
 function lireAdresse() {
   const [page, id] = window.location.hash.slice(1).split("/");
-  return PAGES.some(([cle]) => cle === page) ? { page, id } : { page: "dashboard" };
+  if (page === "lieu" && /^[0-9a-f]{24}$/i.test(id)) return { page: "explorer", lieu: id };
+  return menuActuel().some(([, pages]) => pages.includes(page)) ? { page, id } : { page: menuActuel()[0][1][0] };
 }
 
 const themeInitial = () => localStorage.getItem("tourisme-theme") ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
-export default function App() {
-  const [connecte, setConnecte] = useState(() => Boolean(jeton.lire()));
+function Coquille({ theme, changerTheme, onQuitter }) {
   const [adresse, setAdresse] = useState(lireAdresse);
-  const [theme, setTheme] = useState(themeInitial);
   const [recherche, setRecherche] = useState(false);
   const [menu, setMenu] = useState(false);
-  const [lieuOuvert, setLieuOuvert] = useState(null);
+  const [lieuOuvert, setLieuOuvert] = useState(adresse.lieu ?? null);
+  const [, actualiser] = useState(0);
   const ouvrirLieu = useCallback(id => setLieuOuvert(id), []);
-  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => {
-    const changer = () => { setAdresse(lireAdresse()); setMenu(false); window.scrollTo(0, 0); };
-    const expirer = () => setConnecte(false);
-    const raccourci = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (jeton.lire()) setRecherche(true); } };
+    const changer = () => {
+      const suivante = lireAdresse();
+      setMenu(false);
+      if (suivante.lieu) return setLieuOuvert(suivante.lieu);
+      setAdresse(suivante);
+      window.scrollTo(0, 0);
+    };
+    const raccourci = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setRecherche(true); } };
+    const compteModifie = () => actualiser(n => n + 1);
     window.addEventListener("hashchange", changer);
-    window.addEventListener("session-expiree", expirer);
     window.addEventListener("keydown", raccourci);
+    window.addEventListener("compte-modifie", compteModifie);
     return () => {
       window.removeEventListener("hashchange", changer);
-      window.removeEventListener("session-expiree", expirer);
       window.removeEventListener("keydown", raccourci);
+      window.removeEventListener("compte-modifie", compteModifie);
     };
   }, []);
-  if (!connecte) return <Acces onConnecte={() => setConnecte(true)} />;
-  const [, titre, , Page] = PAGES.find(([cle]) => cle === adresse.page);
-  const compte = utilisateur.lire();
-  function basculer() {
-    const suivant = theme === "dark" ? "light" : "dark";
-    localStorage.setItem("tourisme-theme", suivant);
-    setTheme(suivant);
+  const [titre, , Page] = P[adresse.page];
+  useEffect(() => { document.title = `${titre} · Tourisme local`; }, [titre]);
+  function fermerLieu() {
+    setLieuOuvert(null);
+    // L'adresse partagée est remplacée, pour pouvoir rouvrir le même lien ensuite.
+    if (window.location.hash.startsWith("#lieu/")) window.history.replaceState(null, "", `#${adresse.page}`);
   }
-  return <Notifications>
+  const compte = session.compte();
+  const pages = menuActuel().flatMap(([, cles]) => cles).map(cle => [cle, P[cle][0], P[cle][1]]);
+  return <FournisseurFavoris>
+    <a className="evitement" href="#contenu" onClick={e => { e.preventDefault(); document.getElementById("contenu").focus(); }}>Aller au contenu</a>
     <div className="coquille">
       <aside className={menu ? "ouvert" : ""}>
         <div className="marque"><Logo /><div><strong>Tourisme local</strong><small>Découverte de lieux</small></div></div>
-        <nav aria-label="Navigation principale">{GROUPES.map(([groupe, pages]) => <div key={groupe}><h2>{groupe}</h2>
-          {pages.map(([cle, libelle, Icone]) => <a key={cle} href={`#${cle}`} className={cle === adresse.page ? "actif" : ""} aria-current={cle === adresse.page ? "page" : undefined}><Icone size={18} aria-hidden="true" />{libelle}</a>)}
+        <nav aria-label="Navigation principale">{menuActuel().map(([groupe, cles]) => <div key={groupe}><h2>{groupe}</h2>
+          {cles.map(cle => { const [libelle, Icone] = P[cle]; return <a key={cle} href={`#${cle}`} className={cle === adresse.page ? "actif" : ""} aria-current={cle === adresse.page ? "page" : undefined}><Icone size={18} aria-hidden="true" />{libelle}</a>; })}
         </div>)}</nav>
-        <EtatSync />
-        {compte && <div className="compte"><Avatar nom={compte.nom} /><div><strong>{compte.nom}</strong><small>{compte.role === "admin" ? "Administrateur" : "Membre"}</small></div></div>}
-        <button className="quitter" onClick={() => { jeton.effacer(); setConnecte(false); }}><LogOut size={16} aria-hidden="true" />Se déconnecter</button>
+        <div className="bas-menu">
+          {estAdmin() && <EtatSync />}
+          <a className="compte" href="#profil"><Avatar nom={compte.nom} /><div><strong>{compte.nom}</strong><small>{estAdmin() ? "Administrateur" : "Visiteur"}</small></div></a>
+          <button className="quitter" onClick={onQuitter}><LogOut size={16} aria-hidden="true" />Se déconnecter</button>
+        </div>
       </aside>
+      {menu && <button className="voile" aria-label="Fermer le menu" onClick={() => setMenu(false)} />}
       <div className="principal">
         <div className="barre-haute">
           <button className="icone menu" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Menu size={20} /></button>
           <span className="fil">{titre}</span>
-          <button className="ouvrir-recherche" onClick={() => setRecherche(true)}><Search size={16} aria-hidden="true" /><span>Rechercher un lieu, un visiteur…</span><kbd>Ctrl K</kbd></button>
-          <button className="icone" onClick={basculer} aria-label={theme === "dark" ? "Passer en mode clair" : "Passer en mode sombre"}>{theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}</button>
+          <button className="ouvrir-recherche" onClick={() => setRecherche(true)}><Search size={16} aria-hidden="true" /><span>Rechercher un lieu, une ville…</span><kbd>Ctrl K</kbd></button>
+          <Cloche />
+          <button className="icone" onClick={changerTheme} aria-label={theme === "dark" ? "Passer en mode clair" : "Passer en mode sombre"}>{theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}</button>
         </div>
-        <main className="contenu"><Page key={adresse.page} id={adresse.id} ouvrirLieu={ouvrirLieu} /></main>
+        {compte.motDePasseInitial && <p className="alerte bandeau"><ShieldCheck size={17} aria-hidden="true" /><span>Vous utilisez le mot de passe initial de l’administrateur. <a href="#profil">Changez-le</a> avant de mettre l’application en ligne.</span></p>}
+        <main className="contenu" id="contenu" tabIndex={-1}><Suspense fallback={<Chargement />}><Page key={adresse.page} id={adresse.id} ouvrirLieu={ouvrirLieu} /></Suspense></main>
       </div>
     </div>
-    {recherche && <Recherche pages={PAGES} onFermer={() => setRecherche(false)} onLieu={ouvrirLieu} />}
-    {lieuOuvert && <FicheLieu id={lieuOuvert} onOuvrir={ouvrirLieu} onFermer={() => setLieuOuvert(null)} />}
-  </Notifications>;
+    {recherche && <Recherche pages={pages} onFermer={() => setRecherche(false)} onLieu={ouvrirLieu} />}
+    {lieuOuvert && <FicheLieu id={lieuOuvert} onOuvrir={ouvrirLieu} onFermer={fermerLieu} />}
+  </FournisseurFavoris>;
+}
+
+export default function App() {
+  const [etat, setEtat] = useState("verification");
+  const [message, setMessage] = useState("");
+  const [theme, setTheme] = useState(themeInitial);
+  const [lienEmail, setLienEmail] = useState(() => window.location.hash.match(/^#verifier\/([\w-]+)/)?.[1]);
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  useEffect(() => {
+    // Un lien de réinitialisation ouvre toujours son formulaire, même si une session existe.
+    if (window.location.hash.startsWith("#reinitialiser/")) setEtat("dehors");
+    else renouveler().then(ok => setEtat(ok ? "connecte" : "dehors"));
+    const expirer = () => { setMessage("Votre session a expiré. Reconnectez-vous."); setEtat("dehors"); };
+    window.addEventListener("session-expiree", expirer);
+    return () => window.removeEventListener("session-expiree", expirer);
+  }, []);
+  function changerTheme() {
+    const suivant = theme === "dark" ? "light" : "dark";
+    localStorage.setItem("tourisme-theme", suivant);
+    setTheme(suivant);
+  }
+  async function quitter() {
+    await api("/auth/deconnexion", { method: "POST" }).catch(() => {});
+    session.fermer();
+    window.location.hash = "";
+    setMessage("");
+    setEtat("dehors");
+  }
+  if (lienEmail) return <VerifierEmail jeton={lienEmail} onFini={() => { window.location.hash = ""; setLienEmail(null); renouveler(); }} />;
+  if (etat === "verification") return <main className="message-seul" role="status" aria-label="Chargement"><Logo /></main>;
+  if (etat === "dehors") return <Acces message={message} onConnecte={() => setEtat("connecte")} />;
+  return <Notifications><Coquille key={session.compte()?.id} theme={theme} changerTheme={changerTheme} onQuitter={quitter} /></Notifications>;
 }

@@ -24,10 +24,11 @@ export function PuceCategorie({ nom }) {
   return <span className="puce categorie" style={{ "--teinte": couleur }}><Icone size={13} aria-hidden="true" />{nom ?? "—"}</span>;
 }
 
-// Couverture illustrée : motif de zellige à la couleur de la catégorie.
-export function Couverture({ categorie, children, haute }) {
+// Photo du lieu si elle existe, chargée quand elle approche de l'écran. Sinon, motif de zellige à la couleur de la catégorie.
+export function Couverture({ categorie, children, haute, photo }) {
   const { Icone, couleur } = apparence(categorie);
   return <div className={haute ? "couverture haute" : "couverture"} style={{ "--teinte": couleur }}>
+    {photo && <img src={photo.url} alt="" loading="lazy" decoding="async" onError={e => e.currentTarget.remove()} />}
     <span className="medaillon"><Icone size={haute ? 30 : 22} aria-hidden="true" /></span>{children}
   </div>;
 }

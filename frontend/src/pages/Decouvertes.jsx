@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { GitCompareArrows, Heart, Route, Users } from "lucide-react";
-import { api } from "../api.js";
+import { api, estAdmin, session } from "../api.js";
 import Carte from "../Carte.jsx";
 import { Couverture, PuceCategorie } from "../categories.jsx";
 import Graphe from "../Graphe.jsx";
@@ -24,7 +24,7 @@ function useNeo4j(corps) {
 const Choix = ({ libelle, valeur, onChange, options, vide = "Choisir…" }) => <label>{libelle}<select value={valeur} onChange={e => onChange(e.target.value)}><option value="">{vide}</option>{options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>;
 
 const CarteLieu = ({ lieu, onClick, badge, children }) => <button type="button" className="carte-lieu" onClick={onClick}>
-  <Couverture categorie={lieu.categorie}>{badge && <span className="badge">{badge}</span>}</Couverture>
+  <Couverture categorie={lieu.categorie} photo={lieu.photo}>{badge && <span className="badge">{badge}</span>}</Couverture>
   <span className="carte-corps"><strong>{lieu.nom}</strong><small>{lieu.ville}</small><PuceCategorie nom={lieu.categorie} />{children}</span>
 </button>;
 
@@ -37,7 +37,7 @@ function Suggestions({ visiteurs, categories, villes, ouvrirLieu, initial }) {
   const visiteur = visiteurs.find(v => v._id === visiteurId);
   return <>
     <div className="panneau filtres trois">
-      <Choix libelle="Visiteur" valeur={visiteurId} onChange={v => { setVisiteurId(v); setLimite(8); }} options={visiteurs.map(v => [v._id, v.nom])} />
+      {estAdmin() && <Choix libelle="Visiteur" valeur={visiteurId} onChange={v => { setVisiteurId(v); setLimite(8); }} options={visiteurs.map(v => [v._id, v.nom])} />}
       <Choix libelle="Ville" valeur={ville} onChange={setVille} options={villes.map(v => [v, v])} vide="Toutes" />
       <Choix libelle="Catégorie" valeur={categorieId} onChange={setCategorieId} options={categories.map(c => [c._id, c.nom])} vide="Toutes" />
     </div>
@@ -49,7 +49,7 @@ function Suggestions({ visiteurs, categories, villes, ouvrirLieu, initial }) {
         {r.suggestions.length > limite && <p className="centre"><button className="secondaire" onClick={() => setLimite(limite + 12)}>Afficher plus</button></p>}
         <Graphe key={visiteurId} visiteurId={visiteurId} nom={visiteur?.nom} ouvrirLieu={ouvrirLieu} />
         <article className="panneau"><h2><Users size={18} aria-hidden="true" /> Visiteurs aux lieux communs</h2><p className="aide">Au moins deux lieux distincts en commun.</p>
-          {r.visiteursCommuns.length ? <div className="communs">{r.visiteursCommuns.slice(0, 12).map(v => <button type="button" key={v.id} className="ligne" onClick={() => { setVisiteurId(v.id); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Avatar nom={v.nom} /><span><strong>{v.nom}</strong><small>{v.commun} lieux en commun</small></span></button>)}</div> : <Vide>Personne pour le moment.</Vide>}
+          {r.visiteursCommuns.length ? <div className="communs">{r.visiteursCommuns.slice(0, 12).map((v, i) => <button type="button" key={v.id ?? i} className="ligne" disabled={!v.id} onClick={() => { setVisiteurId(v.id); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Avatar nom={v.nom} /><span><strong>{v.nom}</strong><small>{v.commun} lieux en commun</small></span></button>)}</div> : <Vide>Personne pour le moment.</Vide>}
         </article>
       </>}
   </>;
@@ -99,16 +99,18 @@ function varier(suggestions) {
 }
 
 export default function Decouvertes({ id, ouvrirLieu }) {
-  const [donnees] = useDonnees("/visiteurs", "/lieux", "/categories", "/visiteurs/activite");
+  const admin = estAdmin(), compte = session.compte();
+  const [donnees] = useDonnees("/lieux", "/categories", ...(admin ? ["/visiteurs", "/visiteurs/activite"] : []));
   const [onglet, setOnglet] = useState("pour-toi");
   if (!donnees) return <Chargement />;
-  const [visiteurs, lieux, categories, activite] = donnees;
+  // Un visiteur ne voit que ses propres découvertes.
+  const [lieux, categories, visiteurs = compte.visiteurId ? [{ _id: compte.visiteurId, nom: compte.nom }] : [], activite = []] = donnees;
   const villes = [...new Set(lieux.map(l => l.ville))].sort((a, b) => a.localeCompare(b));
-  const actif = activite.reduce((m, x) => !m || x.visites > m.visites ? x : m, null)?._id;
+  const actif = activite.reduce((m, x) => !m || x.visites > m.visites ? x : m, null)?._id ?? compte.visiteurId;
   const commun = { visiteurs, lieux, categories, villes, ouvrirLieu };
   return <>
     <Entete titre="Découvertes" texte="Neo4j parcourt les relations entre visiteurs, lieux et catégories pour proposer de nouvelles idées." />
-    <div className="onglets" role="tablist">{ONGLETS.map(([cle, libelle, Icone]) => <button key={cle} role="tab" aria-selected={onglet === cle} onClick={() => setOnglet(cle)}><Icone size={16} aria-hidden="true" />{libelle}</button>)}</div>
+    <div className="onglets" role="tablist">{ONGLETS.filter(([cle]) => admin || cle !== "comparer").map(([cle, libelle, Icone]) => <button key={cle} role="tab" aria-selected={onglet === cle} onClick={() => setOnglet(cle)}><Icone size={16} aria-hidden="true" />{libelle}</button>)}</div>
     {onglet === "pour-toi" && <Suggestions key={id} {...commun} initial={id ?? actif ?? ""} />}
     {onglet === "proches" && <Proches {...commun} />}
     {onglet === "comparer" && <Comparer {...commun} />}
