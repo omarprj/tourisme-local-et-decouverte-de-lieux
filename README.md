@@ -1,6 +1,8 @@
 # Tourisme local et découverte de lieux
 
 Application web de gestion d'un catalogue touristique, des visites et des notes, qui propose de nouveaux lieux à chaque visiteur.
+Chaque visiteur a son espace : favoris, historique, avis et recommandations expliquées. L'administrateur gère le catalogue, les comptes et la modération.
+
 Projet de persistance polyglotte : **MongoDB** (source de référence, cluster shardé) et **Neo4j** (graphe de découverte).
 
 | Couche | Technologie |
@@ -9,6 +11,16 @@ Projet de persistance polyglotte : **MongoDB** (source de référence, cluster s
 | API | Node.js 22, Express |
 | Documents | MongoDB 7 : `mongos`, 3 serveurs de configuration, 2 shards de 3 membres |
 | Graphe | Neo4j 5 (Neo4j Desktop), accès Bolt |
+
+## Documentation
+
+| Document | Contenu |
+| --- | --- |
+| [Architecture](docs/ARCHITECTURE.md) | schémas, modèles MongoDB et Neo4j, synchronisation, recommandation, sécurité |
+| [API](docs/API.md) | routes, droits, paramètres |
+| [Déploiement](docs/DEPLOIEMENT.md) | production, HTTPS, sauvegardes, surveillance |
+| [Tests](docs/TESTS.md) | commandes, résultats, ce qui reste à vérifier |
+| [Audit](docs/AUDIT.md) | problèmes trouvés, priorités, changements de comportement |
 
 ## Démarrage avec Docker
 
@@ -29,6 +41,10 @@ $env:NEO4J_PASSWORD = "..." ; npm start        # terminal 2 : l'API
 cd ..\frontend ; npm ci ; npm run dev          # terminal 3 : l'interface
 ```
 
+Pour protéger MongoDB par mot de passe, définir `MONGO_ROOT_PASSWORD` et `MONGO_APP_PASSWORD` avant de lancer le cluster, puis `MONGODB_URI=mongodb://tourisme:<MONGO_APP_PASSWORD>@localhost:27017/g08_tourisme?authSource=admin` pour l'API. Les données existantes sont conservées.
+
+Les réglages possibles sont décrits dans [`.env.example`](.env.example). Sans serveur d'e-mail, les messages (vérification, mot de passe oublié) sont écrits dans `backend/courriers`.
+
 ## Commandes (dans `backend/`)
 
 | Commande | Effet |
@@ -36,28 +52,37 @@ cd ..\frontend ; npm ci ; npm run dev          # terminal 3 : l'interface
 | `npm run seed:large` | ajoute le jeu de démonstration reproductible : 200 lieux réels dans 10 villes, 500 visiteurs fictifs, 10 catégories, 253 proximités, 20 000 visites simulées |
 | `npm run import:graph` | reconstruit le graphe Neo4j depuis MongoDB, sans doublons |
 | `npm run explain` | compare les requêtes avec et sans index, et affiche la répartition par shard |
-| `npm test` | tests d'intégration (backend, MongoDB et Neo4j démarrés) |
+| `npm run sauvegarder` | sauvegarde MongoDB dans `sauvegardes/` |
+| `npm run restaurer -- <dossier>` | restaure une sauvegarde (API arrêtée) |
+| `npm run admin:reinitialiser` | redonne l'accès au compte `APP_ADMIN_EMAIL` avec `APP_ADMIN_PASSWORD` |
+| `npm run test:unitaires`, `test:integration`, `test:charge` | tests, voir [docs/TESTS.md](docs/TESTS.md) |
 
 Avec Docker : `docker compose exec backend npm run seed:large`.
 
 ## Modèle de données
 
-**MongoDB** (`g08_tourisme`) : `visiteurs`, `categories`, `lieux`, `visites`, `proximites`, `sync` (opérations à appliquer au graphe), `compteurs`, `meta` et `utilisateurs` (comptes).
+**MongoDB** (`g08_tourisme`) : `visiteurs`, `categories`, `lieux`, `visites`, `proximites`, `favoris`, `avis`, `signalements`, `utilisateurs`, `sessions`, `jetons`, `notifications`, `sync`, `compteurs` et `meta`.
 
-**Neo4j** : `(Visiteur)-[:A_VISITE {nombreVisites, dateDerniereVisite, note}]->(Lieu)-[:APPARTIENT_A]->(Categorie)` et `(Lieu)-[:PROCHE_DE]->(Lieu)`, avec une contrainte d'unicité sur `id` pour chaque label.
+**Neo4j** : `(Visiteur)-[:A_VISITE {nombreVisites, dateDerniereVisite, note}]->(Lieu)-[:APPARTIENT_A]->(Categorie)`, `(Visiteur)-[:A_FAVORI]->(Lieu)` et `(Lieu)-[:PROCHE_DE]->(Lieu)`, avec une contrainte d'unicité sur `id` pour chaque label.
 
 ## Ce que montre l'interface
 
-- **Tableau de bord** : indicateurs comparés à la période précédente, visites par mois, par catégorie, par ville et par note, classements, exports CSV.
+- **Pour vous** : recommandations avec leurs raisons, par ville ou autour de soi.
+- **Explorer** : recherche par texte, ville, catégorie, note et distance.
+- **Mes favoris, Mes visites, Mon profil** : espace personnel, préférences, mot de passe.
+- **Tableau de bord** : indicateurs comparés à la période précédente, visites par mois, par catégorie, par ville et par note, classements, exports CSV et PDF.
 - **Carte** : lieux géolocalisés sur OpenStreetMap, filtres par ville et par catégorie, liens de proximité.
 - **Découvertes** : suggestions Neo4j avec le lieu apprécié qui les motive, dessin du graphe d'un visiteur, lieux à un ou deux liens, comparaison de deux visiteurs.
-- **Fiches** : chaque lieu et chaque visiteur a une fiche avec ses statistiques, ses proximités ou ses suggestions.
-- **Supervision** : architecture, visites par shard, comparaison des effectifs MongoDB / Neo4j, synchronisation en attente, reconstruction du graphe et mesure de l'effet des index.
+- **Fiche d'un lieu** : photo, adresse, horaires, contact, notes, commentaires, lieux proches, partage et signalement.
+- **Administration** : catalogue, visiteurs, visites, comptes, signalements et avis.
+- **Supervision** : architecture, visites par shard, comparaison des effectifs MongoDB / Neo4j, suivi et relance de la synchronisation, reconstruction du graphe et mesure de l'effet des index.
 - Recherche globale avec `Ctrl+K`, thème clair ou sombre, affichage adapté au téléphone.
 
 ## Données de démonstration et licences
 
 Les noms, positions et descriptions des lieux sont réels (`backend/src/data/lieux.json`) : © contributeurs [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL), textes de [Wikipédia](https://fr.wikipedia.org) (CC BY-SA 4.0) ou rédigés par l'équipe. **Les visiteurs, les visites et les notes sont simulés** et ne reflètent aucun avis réel.
+
+Adresses, horaires, téléphones et sites viennent d'OpenStreetMap et peuvent avoir changé. Les 57 photos de lieux viennent de Wikimedia Commons ; l'auteur et la licence de chacune sont affichés dans la fiche et enregistrés dans `lieux.json`. Les images ont été recadrées et réduites.
 
 Photo de connexion : [Jemaa el-Fna](https://commons.wikimedia.org/wiki/File:Jemaa_el-Fnaa_Marrakech_at_sunset.jpg), par Herokk (CC BY-SA 4.0). Le fond de carte et ses tuiles demandent une connexion Internet.
 
@@ -83,12 +108,12 @@ Mesure sur le jeu synthétique (`npm run explain`) :
 
 Chaque modification métier et son opération `sync` sont écrites dans la même transaction MongoDB. Un traitement du backend applique les opérations à Neo4j dans l'ordre des versions, chacune dans une transaction Neo4j. Il relit toujours MongoDB et écrit avec `MERGE` : rejouer une opération ne change rien.
 
-Si Neo4j est arrêté, le catalogue, les visites et les statistiques restent utilisables. Les opérations restent en attente (`etat` : `pending` ou `error`) et sont reprises automatiquement. L'interface affiche leur nombre et la date de la dernière synchronisation réussie.
+Si Neo4j est arrêté, le catalogue, les visites et les statistiques restent utilisables. Les opérations restent en attente et sont reprises automatiquement. Une opération fautive est réessayée 6 fois puis mise de côté, sans bloquer les autres. L'interface affiche leur nombre et la date de la dernière synchronisation réussie.
 
 ## Comptes
 
-- **Administrateur** : défini par `APP_ADMIN_EMAIL` et `APP_ADMIN_PASSWORD`, tous les droits.
-- **Membre** : créé depuis la page d'inscription (`utilisateurs` dans MongoDB, mot de passe haché avec scrypt). Il consulte, ajoute et modifie ; il ne peut ni supprimer ni reconstruire le graphe.
+- **Administrateur** : créé au premier démarrage avec `APP_ADMIN_EMAIL` et `APP_ADMIN_PASSWORD`. Il gère le catalogue, les comptes, la modération et la supervision. Le mot de passe se change dans « Mon profil ».
+- **Visiteur** : créé depuis la page d'inscription. Il consulte le catalogue et gère ses propres visites, favoris, avis et préférences.
 
 ## Règles métier
 
@@ -108,22 +133,12 @@ Les données initiales reprennent le cahier des charges : L1 (musée), L2 (jardi
 
 ## API
 
-Toutes les routes, sauf `/api/health`, `/api/auth/login` et `/api/auth/register`, exigent `Authorization: Bearer <jeton>`.
-
-| Route | Méthodes |
-| --- | --- |
-| `/api/auth/login`, `/api/auth/register` | POST |
-| `/api/auth/compte` (supprime son propre compte) | DELETE |
-| `/api/visiteurs`, `/api/categories`, `/api/lieux`, `/api/visites` | GET, POST, PATCH `/:id`, DELETE `/:id` |
-| `/api/lieux/:id/fiche`, `/api/visiteurs/activite` | GET |
-| `/api/proximites` | GET, POST, DELETE `/:id` |
-| `/api/dashboard`, `/api/dashboard/synthese`, `/api/dashboard/export-*.csv` | GET |
-| `/api/dashboard/neo4j` | POST |
-| `/api/sync` | GET |
-| `/api/dashboard/graphe/:visiteurId` | GET |
-| `/api/supervision`, `/api/supervision/index` | GET |
-| `/api/supervision/reconstruire` | POST |
+Toutes les routes sont décrites dans [docs/API.md](docs/API.md).
 
 ## Limites
 
-Projet de développement local : MongoDB sans authentification (ports liés à `127.0.0.1`), inscription ouverte sans vérification de l'e-mail, blocage de 5 minutes après 5 échecs de connexion, pas de HTTPS.
+- Les visites et les notes sont simulées : les classements ne disent rien de la fréquentation réelle.
+- 57 lieux sur 200 ont une photo, et environ un tiers une adresse ou des horaires.
+- La recommandation suit des règles fixes, sans apprentissage automatique.
+- Tout le cluster tourne sur une seule machine : il montre le sharding, il ne résiste pas à la perte de cette machine.
+- Le fond de carte demande une connexion Internet.
