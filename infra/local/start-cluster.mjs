@@ -2,9 +2,12 @@
 // Usage :  node infra/local/start-cluster.mjs            (arrêt : Ctrl+C)
 // Variables : MONGO_BIN (dossier contenant mongod et mongos), MONGOS_PORT (27017),
 //             MEMBER_PORT (27100), DATA_DIR (.mongo-data)
+// Authentification (recommandée) : MONGO_ROOT_PASSWORD et MONGO_APP_PASSWORD activent les mots de passe et le
+// fichier de clé entre les membres. Des données créées sans authentification sont conservées : les comptes sont ajoutés.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdirSync, openSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,6 +26,16 @@ const groupes = [
   { nom: "shard1RS", ports: [base + 10, base + 11, base + 12], role: "--shardsvr" },
   { nom: "shard2RS", ports: [base + 20, base + 21, base + 22], role: "--shardsvr" }
 ];
+
+const racineMongo = process.env.MONGO_ROOT_PASSWORD
+  ? { username: process.env.MONGO_ROOT_USER ?? "admin", password: process.env.MONGO_ROOT_PASSWORD } : null;
+const appli = { username: process.env.MONGO_APP_USER ?? "tourisme", password: process.env.MONGO_APP_PASSWORD };
+if (racineMongo && !appli.password) {
+  console.error("MONGO_APP_PASSWORD est requis avec MONGO_ROOT_PASSWORD.");
+  process.exit(1);
+}
+const cle = path.join(data, "keyfile");
+const securite = racineMongo ? ["--keyFile", cle] : [];
 
 const processus = [];
 let arretEnCours = false;
@@ -46,8 +59,8 @@ process.on("SIGTERM", () => arreter());
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function admin(port, action) {
-  const client = new MongoClient(`mongodb://${hote(port)}/?directConnection=true`, { serverSelectionTimeoutMS: 2000 });
+async function admin(port, action, auth = null) {
+  const client = new MongoClient(`mongodb://${hote(port)}/?directConnection=true`, { serverSelectionTimeoutMS: 2000, ...(auth && { auth }) });
   try {
     await client.connect();
     return await action(client.db("admin"));
@@ -68,39 +81,51 @@ async function attendre(description, test) {
   arreter(`Délai dépassé : ${description}.`);
 }
 
+// Sans aucun compte, MongoDB accepte la création du premier depuis cette machine (« localhost exception »).
+async function creerRacine(port) {
+  try {
+    await admin(port, db => db.command({ connectionStatus: 1 }), racineMongo);
+  } catch (erreur) {
+    if (erreur.code !== 18) throw erreur;
+    await admin(port, db => db.command({ createUser: racineMongo.username, pwd: racineMongo.password, roles: ["root"] }));
+  }
+}
+
 mkdirSync(data, { recursive: true });
+if (racineMongo && !existsSync(cle)) writeFileSync(cle, randomBytes(512).toString("base64"), { mode: 0o600 });
 for (const groupe of groupes) {
   for (const port of groupe.ports) {
     const nom = `${groupe.nom}-${port}`;
     mkdirSync(path.join(data, nom), { recursive: true });
     lancer(nom, "mongod", [groupe.role, "--replSet", groupe.nom, "--port", String(port),
       "--bind_ip", "127.0.0.1", "--dbpath", path.join(data, nom),
-      "--wiredTigerCacheSizeGB", "0.25", "--oplogSize", "128"]);
+      "--wiredTigerCacheSizeGB", "0.25", "--oplogSize", "128", ...securite]);
   }
 }
 
 for (const groupe of groupes) {
   await attendre(`démarrage de ${groupe.nom}`, () => admin(groupe.ports[0], db => db.command({ ping: 1 })));
   await admin(groupe.ports[0], async db => {
-    try {
-      await db.command({ replSetGetStatus: 1 });
-    } catch {
-      await db.command({
-        replSetInitiate: {
-          _id: groupe.nom,
-          ...(groupe.nom === "cfgRS" ? { configsvr: true } : {}),
-          members: groupe.ports.map((port, index) => ({ _id: index, host: hote(port) }))
-        }
-      });
-    }
+    if ((await db.command({ hello: 1 })).setName) return;
+    await db.command({
+      replSetInitiate: {
+        _id: groupe.nom,
+        ...(groupe.nom === "cfgRS" ? { configsvr: true } : {}),
+        members: groupe.ports.map((port, index) => ({ _id: index, host: hote(port) }))
+      }
+    });
   });
-  await attendre(`élection du primaire de ${groupe.nom}`, () => admin(groupe.ports[0], async db =>
-    (await db.command({ replSetGetStatus: 1 })).members.some(m => m.stateStr === "PRIMARY")));
+  let primaire;
+  await attendre(`élection du primaire de ${groupe.nom}`, () => admin(groupe.ports[0], async db => {
+    primaire = (await db.command({ hello: 1 })).primary;
+    return primaire;
+  }));
+  if (racineMongo) await creerRacine(Number(primaire.split(":")[1]));
 }
 
 const [config, ...shards] = groupes;
 lancer("mongos", "mongos", ["--configdb", `${config.nom}/${config.ports.map(hote).join(",")}`,
-  "--port", String(mongosPort), "--bind_ip", "127.0.0.1"]);
+  "--port", String(mongosPort), "--bind_ip", "127.0.0.1", ...securite]);
 await attendre("démarrage de mongos", () => admin(mongosPort, db => db.command({ ping: 1 })));
 
 await admin(mongosPort, async db => {
@@ -112,6 +137,12 @@ await admin(mongosPort, async db => {
   }
   await db.command({ enableSharding: "g08_tourisme" });
   await db.command({ shardCollection: "g08_tourisme.visites", key: { visiteurId: "hashed" } });
-});
+  if (racineMongo) {
+    // Compte de l'application : droits limités à sa base, plus la lecture de l'état du cluster (page Supervision).
+    const roles = [{ role: "readWrite", db: "g08_tourisme" }, { role: "clusterMonitor", db: "admin" }];
+    const { users } = await db.command({ usersInfo: appli.username });
+    await db.command({ [users.length ? "updateUser" : "createUser"]: appli.username, pwd: appli.password, roles });
+  }
+}, racineMongo);
 
-console.log(`Cluster prêt : mongodb://${hote(mongosPort)}/g08_tourisme (2 shards, visites shardée).`);
+console.log(`Cluster prêt : mongodb://${hote(mongosPort)}/g08_tourisme (2 shards, visites shardée, authentification ${racineMongo ? "activée" : "désactivée"}).`);

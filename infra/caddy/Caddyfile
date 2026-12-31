@@ -1,0 +1,6 @@
+# HTTPS automatique : Caddy obtient et renouvelle le certificat du domaine.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy frontend:80
+}
