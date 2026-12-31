@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { ObjectId } from "mongodb";
 import { db } from "./db.js";
+import { distanceKm } from "./lib/geo.js";
 import { enfilerToutLeGraphe } from "./services/syncQueue.js";
 
 const identifiant = (prefixe, n) => new ObjectId(`${prefixe}${n.toString(16).padStart(24 - prefixe.length, "0")}`);
@@ -53,12 +54,6 @@ const NOMS = ["Alaoui", "Bennani", "Tazi", "El Fassi", "Berrada", "Chraibi", "Id
 const SAISON = [0.55, 0.6, 0.8, 1, 0.95, 0.85, 1.1, 1.2, 0.85, 0.9, 0.65, 0.75];
 const PROXIMITES = 253;
 
-function distanceKm(a, b) {
-  const rad = degres => degres * Math.PI / 180;
-  const h = Math.sin(rad(b.latitude - a.latitude) / 2) ** 2 +
-    Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
-  return 12742 * Math.asin(Math.sqrt(h));
-}
 
 // Relie chaque lieu à son plus proche voisin, puis ajoute les paires les plus courtes.
 function relierProches(lieux) {

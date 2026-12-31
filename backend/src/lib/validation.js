@@ -36,6 +36,58 @@ export function lireNote(valeur) {
   return valeur;
 }
 
+export function lireMotDePasse(valeur) {
+  if (typeof valeur !== "string" || valeur.length < 8 || valeur.length > 200) {
+    throw new HttpError(400, "Le mot de passe doit contenir au moins 8 caractères.");
+  }
+  return valeur;
+}
+
+export function lireChoix(valeur, libelle, choix) {
+  if (!choix.includes(valeur)) throw new HttpError(400, `${libelle} : valeur invalide.`);
+  return valeur;
+}
+
+export function lireBooleen(valeur, libelle) {
+  if (typeof valeur !== "boolean") throw new HttpError(400, `${libelle} : valeur invalide.`);
+  return valeur;
+}
+
+// Adresse web facultative. Seuls http(s) sont acceptés : « javascript: » serait une faille XSS.
+export function lireUrl(valeur, libelle, { httpsSeul = false } = {}) {
+  const texte = lireTexte(valeur, libelle, { max: 500, facultatif: true });
+  if (!texte) return "";
+  const url = URL.canParse(texte) ? new URL(texte) : null;
+  if (!url || !(url.protocol === "https:" || (url.protocol === "http:" && !httpsSeul))) {
+    throw new HttpError(400, `${libelle} : adresse ${httpsSeul ? "https://" : "http(s)://"} attendue.`);
+  }
+  return url.href;
+}
+
+export function lirePagination(query, limiteMax = 100) {
+  const lire = (valeur, defaut, max) => {
+    if (valeur === undefined || valeur === "") return defaut;
+    const n = Number(valeur);
+    if (!Number.isInteger(n) || n < 1 || n > max) throw new HttpError(400, "Pagination invalide.");
+    return n;
+  };
+  return { page: lire(query.page, 1, 100000), limite: lire(query.limite, 24, limiteMax) };
+}
+
+export const paginer = (elements, total, { page, limite }) => ({
+  elements, total, page, pages: Math.max(1, Math.ceil(total / limite))
+});
+
+// Refuse les clés d'opérateurs MongoDB (« $ne », « a.b ») où qu'elles soient dans le corps de la requête.
+export function refuserOperateurs(valeur, profondeur = 0) {
+  if (profondeur > 6) throw new HttpError(400, "Données trop imbriquées.");
+  if (valeur === null || typeof valeur !== "object") return;
+  for (const [cle, contenu] of Object.entries(valeur)) {
+    if (/^\$|\.|^__proto__$/.test(cle)) throw new HttpError(400, "Nom de champ interdit.");
+    refuserOperateurs(contenu, profondeur + 1);
+  }
+}
+
 export function aujourdhui() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: process.env.APP_TIMEZONE ?? "Africa/Casablanca" }).format(new Date());
 }

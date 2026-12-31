@@ -1,5 +1,7 @@
+import { nomPublic } from "./avisService.js";
 import { db } from "../db.js";
 import { HttpError } from "../errors.js";
+import { memoriser } from "../lib/cache.js";
 import { aujourdhui, echapperRegex, lireId, lireJour } from "../lib/validation.js";
 
 export function lireFiltres(query) {
@@ -22,7 +24,10 @@ async function filtreVisites(lieu) {
 }
 
 // Visites par mois : limitées à la période. Moyennes : toutes les visites enregistrées.
-export async function statistiques({ debut, fin, lieu }) {
+export const statistiques = filtres => memoriser(`stats:${JSON.stringify(filtres)}`, 15e3, () => calculerStatistiques(filtres));
+export const synthese = filtres => memoriser(`synthese:${JSON.stringify(filtres)}`, 15e3, () => calculerSynthese(filtres));
+
+async function calculerStatistiques({ debut, fin, lieu }) {
   const filtre = await filtreVisites(lieu);
   const visites = db.collection("visites");
   const [visitesParMois, moyennesParLieu, totaux] = await Promise.all([
@@ -46,7 +51,7 @@ export async function statistiques({ debut, fin, lieu }) {
 }
 
 // Vue d'ensemble de la période : indicateurs comparés à la période précédente et répartitions.
-export async function synthese({ debut, fin, lieu }) {
+async function calculerSynthese({ debut, fin, lieu }) {
   const filtre = await filtreVisites(lieu);
   const visites = db.collection("visites");
   const duree = fin - debut + 86400000;
@@ -98,7 +103,7 @@ export async function synthese({ debut, fin, lieu }) {
 }
 
 // Statistiques d'un lieu, toutes périodes confondues.
-export async function ficheLieu(id) {
+export async function ficheLieu(id, admin = false) {
   const lieuId = lireId(id, "Lieu");
   const lieu = await db.collection("lieux").findOne({ _id: lieuId }, { projection: { verrou: 0 } });
   if (!lieu) throw new HttpError(404, "Lieu introuvable.");
@@ -114,7 +119,7 @@ export async function ficheLieu(id) {
     visites: total,
     moyenne: total ? Math.round(notes.reduce((s, n) => s + n._id * n.visites, 0) / total * 100) / 100 : null,
     parNote: [5, 4, 3, 2, 1].map(note => ({ note, visites: notes.find(n => n._id === note)?.visites ?? 0 })),
-    recentes: recentes.map(v => ({ id: v._id, visiteur: noms.get(String(v.visiteurId)), date: v.date, note: v.note }))
+    recentes: recentes.map(v => ({ id: v._id, visiteur: admin ? noms.get(String(v.visiteurId)) : nomPublic(noms.get(String(v.visiteurId))), date: v.date, note: v.note }))
   };
 }
 

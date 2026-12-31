@@ -1,7 +1,7 @@
 // État de la plateforme : cluster MongoDB, file de synchronisation et cohérence avec le graphe.
 import { db } from "../db.js";
 import { driver } from "./graph.js";
-import { lireStatutSync } from "./outboxWorker.js";
+import { detailSync } from "./outboxWorker.js";
 
 async function cluster() {
   const [{ shards }, repartition] = await Promise.all([
@@ -21,10 +21,10 @@ async function attendu() {
     { $group: { _id: { v: "$visiteurId", l: "$lieuId" } } },
     { $count: "n" }
   ]).toArray();
-  const [visiteurs, lieux, categories, proximites] = await Promise.all(
-    ["visiteurs", "lieux", "categories", "proximites"].map(compter)
+  const [visiteurs, lieux, categories, proximites, favoris] = await Promise.all(
+    ["visiteurs", "lieux", "categories", "proximites", "favoris"].map(compter)
   );
-  return { Visiteur: visiteurs, Lieu: lieux, Categorie: categories, A_VISITE: couples?.n ?? 0, APPARTIENT_A: lieux, PROCHE_DE: proximites };
+  return { Visiteur: visiteurs, Lieu: lieux, Categorie: categories, A_VISITE: couples?.n ?? 0, APPARTIENT_A: lieux, PROCHE_DE: proximites, A_FAVORI: favoris };
 }
 
 async function graphe() {
@@ -37,16 +37,15 @@ async function graphe() {
 }
 
 export async function etatPlateforme() {
-  const [shards, mongo, sync, erreur, neo4j] = await Promise.all([
+  const [shards, mongo, sync, neo4j] = await Promise.all([
     cluster(),
     attendu(),
-    lireStatutSync(),
-    db.collection("sync").findOne({ etat: "error" }, { sort: { version: 1 } }),
+    detailSync(),
     graphe().catch(() => null)
   ]);
   return {
     shards,
-    sync: { ...sync, derniereErreur: erreur?.erreur ?? null },
+    sync,
     neo4jDisponible: neo4j !== null,
     coherence: Object.entries(mongo).map(([element, valeur]) => ({
       element, mongodb: valeur, neo4j: neo4j ? neo4j[element] ?? 0 : null

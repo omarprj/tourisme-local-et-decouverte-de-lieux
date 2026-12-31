@@ -13,7 +13,7 @@ async function fiches(ids) {
   const nomsCategories = new Map(categories.map(c => [String(c._id), c.nom]));
   return new Map(lieux.map(l => [String(l._id), {
     id: String(l._id), nom: l.nom, ville: l.ville,
-    categorie: nomsCategories.get(String(l.categorieId)), categorieId: String(l.categorieId)
+    categorie: nomsCategories.get(String(l.categorieId)), categorieId: String(l.categorieId), photo: l.photos?.[0]
   }]));
 }
 

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 
-const base = process.env.API_URL ?? "http://localhost:3000";
+const base = process.env.API_URL ?? `http://localhost:${process.env.PORT ?? 3000}`;
 const suffixe = Date.now().toString(36);
 const ville = `Testville-${suffixe}`;
 let jeton;
@@ -177,15 +177,15 @@ describe("Scénario du cahier des charges", () => {
     assert.ok(etat.shards.every(s => s.membres === 3));
   });
 
-  test("Inscription : compte membre, règles de saisie et droits limités", async () => {
-    const compte = { nom: "Membre test", email: `Membre.${suffixe}@example.com`, password: "motdepasse-test" };
+  test("Inscription : compte visiteur, règles de saisie et droits limités", async () => {
+    const compte = { nom: "Visiteur test", email: `Visiteur.${suffixe}@example.com`, password: "motdepasse-test" };
     const inscrire = (body, attendu) => appel("/auth/register", { method: "POST", body, attendu, sansJeton: true });
     await inscrire({ ...compte, password: "court" }, 400);
     await inscrire({ ...compte, email: "invalide" }, 400);
     await inscrire({ ...compte, nom: " " }, 400);
     await inscrire({ ...compte, email: process.env.APP_ADMIN_EMAIL ?? "admin@tourisme.local" }, 409);
     const { utilisateur } = await inscrire({ ...compte, role: "admin" }, 201);
-    assert.deepEqual(utilisateur, { nom: "Membre test", email: compte.email.toLowerCase(), role: "membre" });
+    assert.deepEqual([utilisateur.nom, utilisateur.email, utilisateur.role], ["Visiteur test", compte.email.toLowerCase(), "visiteur"]);
     await inscrire(compte, 409);
     await appel("/auth/login", { method: "POST", body: { ...compte, password: "mauvais-mot" }, attendu: 401 });
     const { token } = await appel("/auth/login", { method: "POST", body: compte });
@@ -193,7 +193,7 @@ describe("Scénario du cahier des charges", () => {
     jeton = token;
     try {
       await appel("/lieux");
-      await appel(`/lieux/${d.l3._id}`, { method: "PATCH", body: { description: "Modifié par un membre" } });
+      await appel(`/lieux/${d.l3._id}`, { method: "PATCH", body: { description: "Modifié" }, attendu: 403 });
       await appel(`/lieux/${d.l3._id}`, { method: "DELETE", attendu: 403 });
       await appel("/supervision/reconstruire", { method: "POST", attendu: 403 });
     } finally {

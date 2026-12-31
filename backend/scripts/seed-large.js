@@ -1,4 +1,3 @@
-import "dotenv/config";
 import { client, connectDb } from "../src/db.js";
 import { seedDemo, seedLargeDemo } from "../src/seed.js";
 

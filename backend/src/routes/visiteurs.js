@@ -3,6 +3,7 @@ import { db, transaction } from "../db.js";
 import { asyncHandler, HttpError } from "../errors.js";
 import { lireEmail, lireId, lireTexte } from "../lib/validation.js";
 import { activiteVisiteurs } from "../services/dashboardService.js";
+import { recommander } from "../services/recommandation.js";
 import { enfiler } from "../services/syncQueue.js";
 
 const router = Router();
@@ -14,6 +15,12 @@ router.get("/", asyncHandler(async (_req, res) => {
 }));
 
 router.get("/activite", asyncHandler(async (_req, res) => res.json(await activiteVisiteurs())));
+
+router.get("/:id/recommandations", asyncHandler(async (req, res) => {
+  const visiteur = await visiteurs().findOne({ _id: lireId(req.params.id, "Visiteur") });
+  if (!visiteur) throw new HttpError(404, "Visiteur introuvable.");
+  res.json(await recommander(visiteur));
+}));
 
 router.post("/", asyncHandler(async (req, res) => {
   const donnees = { nom: lireTexte(req.body?.nom, "Nom"), email: lireEmail(req.body?.email) };
@@ -51,6 +58,10 @@ router.delete("/:id", asyncHandler(async (req, res) => {
     if (await db.collection("visites").findOne({ visiteurId: _id }, { session })) {
       throw new HttpError(409, "Impossible de supprimer un visiteur référencé dans une visite.");
     }
+    if (await db.collection("utilisateurs").findOne({ visiteurId: _id }, { session })) {
+      throw new HttpError(409, "Ce visiteur est relié à un compte. Supprimez le compte depuis la page Utilisateurs.");
+    }
+    for (const nom of ["favoris", "avis"]) await db.collection(nom).deleteMany({ visiteurId: _id }, { session });
     await enfiler(session, { typeEntite: "Visiteur", entiteId: _id, operation: "delete" });
   });
   res.status(204).end();

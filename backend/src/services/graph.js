@@ -1,3 +1,4 @@
+// Accès à Neo4j : contraintes et requêtes Cypher de découverte.
 import neo4j from "neo4j-driver";
 
 export const driver = neo4j.driver(
@@ -57,6 +58,35 @@ export const lieuxCommuns = (visiteurA, visiteurB) => lire(
    RETURN DISTINCT l.id AS id`,
   { visiteurA, visiteurB }
 );
+
+// Signaux du graphe pour la recommandation hybride.
+// communaute : visiteurs partageant au moins deux lieux aimés, puis lieux qu'ils ont aimés.
+// voisins : lieux reliés par PROCHE_DE à un lieu aimé ou favori.
+export async function signauxGraphe(visiteurId) {
+  const [communaute, voisins] = await Promise.all([
+    lire(
+      `MATCH (v:Visiteur {id: $visiteurId})-[a:A_VISITE]->(l:Lieu)<-[b:A_VISITE]-(autre:Visiteur)
+       WHERE a.note >= 4 AND b.note >= 4 AND autre <> v
+       WITH v, autre, count(l) AS communs
+       WHERE communs >= 2
+       ORDER BY communs DESC, autre.id LIMIT 50
+       MATCH (autre)-[c:A_VISITE]->(s:Lieu)
+       WHERE c.note >= 4 AND NOT EXISTS { (v)-[:A_VISITE]->(s) }
+       RETURN s.id AS id, count(DISTINCT autre) AS total`,
+      { visiteurId }
+    ),
+    lire(
+      `MATCH (v:Visiteur {id: $visiteurId})-[r:A_VISITE|A_FAVORI]->(l:Lieu)-[:PROCHE_DE]-(s:Lieu)
+       WHERE (type(r) = 'A_FAVORI' OR r.note >= 4) AND NOT EXISTS { (v)-[:A_VISITE]->(s) }
+       RETURN s.id AS id, min(l.nom) AS nom`,
+      { visiteurId }
+    )
+  ]);
+  return {
+    communaute: new Map(communaute.map(x => [x.id, x.total])),
+    voisins: new Map(voisins.map(x => [x.id, x.nom]))
+  };
+}
 
 // Voisinage d'un visiteur : ses dernières visites, leurs catégories et les lieux à découvrir.
 export async function voisinage(visiteurId) {

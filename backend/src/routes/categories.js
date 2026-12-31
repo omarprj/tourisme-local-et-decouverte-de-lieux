@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { db, transaction } from "../db.js";
 import { asyncHandler, HttpError } from "../errors.js";
+import { viderCache } from "../lib/cache.js";
 import { lireId, lireTexte } from "../lib/validation.js";
 import { enfiler } from "../services/syncQueue.js";
 
@@ -20,6 +21,7 @@ router.post("/", asyncHandler(async (req, res) => {
     await enfiler(session, { typeEntite: "Categorie", entiteId: document._id });
     return document;
   });
+  viderCache();
   res.status(201).json(categorie);
 }));
 
@@ -31,6 +33,7 @@ router.patch("/:id", asyncHandler(async (req, res) => {
     if (!matchedCount) throw new HttpError(404, "Catégorie introuvable.");
     await enfiler(session, { typeEntite: "Categorie", entiteId: _id });
   });
+  viderCache();
   res.json({ _id, nom });
 }));
 

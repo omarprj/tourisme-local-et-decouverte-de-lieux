@@ -1,112 +1,110 @@
-// Compte d'administration (variables d'environnement) et comptes membres (collection `utilisateurs`).
-// Jeton signé valable 8 heures.
-import { createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { promisify } from "node:util";
+// Sessions : jeton d'accès JWT de 15 minutes et jeton de renouvellement dans un cookie HttpOnly.
+// La session est relue en base à chaque requête : une révocation prend effet immédiatement.
+import jwt from "jsonwebtoken";
+import { ObjectId } from "mongodb";
+import { config } from "../config.js";
 import { db } from "../db.js";
 import { HttpError } from "../errors.js";
-import { lireEmail, lireTexte } from "./validation.js";
+import { empreinteJeton, nouveauJeton } from "./motDePasse.js";
 
-const deriver = promisify(scrypt);
-const emailAdmin = () => (process.env.APP_ADMIN_EMAIL || "admin@tourisme.local").toLowerCase();
+const DUREE_ACCES = 15 * 60;
+const DUREE_SESSION = 7 * 86400e3;
+// Deux onglets peuvent renouveler en même temps : l'ancien jeton reste accepté pendant ce délai.
+const TOLERANCE = 30e3;
+const OPTIONS = { issuer: "tourisme-local", audience: "tourisme-local-web" };
+export const COOKIE = "tourisme_session";
+const optionsCookie = { httpOnly: true, sameSite: "strict", secure: config.cookieSecurise, path: "/api/auth" };
 
-const secret = process.env.APP_SECRET || randomBytes(32).toString("hex");
-const signer = charge => createHmac("sha256", secret).update(charge).digest("base64url");
+const sessions = () => db.collection("sessions");
 
-function egal(a, b) {
-  return timingSafeEqual(Buffer.from(signer(a)), Buffer.from(signer(b)));
+export const profilPublic = compte => ({
+  id: String(compte._id), nom: compte.nom, email: compte.email, role: compte.role,
+  visiteurId: compte.visiteurId ? String(compte.visiteurId) : null,
+  emailVerifie: Boolean(compte.emailVerifie), motDePasseInitial: Boolean(compte.motDePasseInitial)
+});
+
+const signer = (compte, sessionId) => jwt.sign({ role: compte.role, sid: String(sessionId) }, config.secret,
+  { ...OPTIONS, algorithm: "HS256", subject: String(compte._id), expiresIn: DUREE_ACCES });
+
+export function lireJeton(jeton) {
+  // L'algorithme est imposé : un jeton « alg: none » ou signé autrement est refusé.
+  return jwt.verify(jeton, config.secret, { ...OPTIONS, algorithms: ["HS256"] });
 }
 
-// Le mot de passe n'est jamais stocké : seulement son empreinte scrypt avec un sel unique.
-async function hacher(motDePasse) {
-  const sel = randomBytes(16);
-  return `${sel.toString("hex")}:${(await deriver(motDePasse, sel, 64)).toString("hex")}`;
+export async function ouvrirSession(res, compte) {
+  const jeton = nouveauJeton();
+  const maintenant = new Date();
+  const { insertedId } = await sessions().insertOne({
+    compteId: compte._id, empreinte: empreinteJeton(jeton), creation: maintenant, expire: new Date(+maintenant + DUREE_SESSION)
+  });
+  res.cookie(COOKIE, jeton, { ...optionsCookie, maxAge: DUREE_SESSION });
+  return { token: signer(compte, insertedId), utilisateur: profilPublic(compte) };
 }
 
-async function verifier(motDePasse, empreinte) {
-  const [sel, attendu] = empreinte.split(":").map(x => Buffer.from(x, "hex"));
-  return timingSafeEqual(await deriver(motDePasse, sel, 64), attendu);
-}
-
-// Comparée quand l'e-mail est inconnu, pour que la réponse prenne le même temps.
-const empreinteFictive = await hacher(randomBytes(16).toString("hex"));
-
-function ouvrirSession({ nom, email, role }) {
-  const utilisateur = { nom, email, role };
-  const charge = Buffer.from(JSON.stringify({ ...utilisateur, exp: Date.now() + 8 * 3600e3 })).toString("base64url");
-  return { token: `${charge}.${signer(charge)}`, utilisateur };
-}
-
-// Cinq échecs bloquent le couple adresse IP + e-mail pendant cinq minutes.
-const echecs = new Map();
-
-export async function connecter(emailSaisi, motDePasseSaisi, adresse = "") {
-  const email = String(emailSaisi ?? "").trim().toLowerCase();
-  const motDePasse = String(motDePasseSaisi ?? "").slice(0, 200);
-  const cle = `${adresse}|${email}`;
-  const suivi = echecs.get(cle);
-  if (suivi && suivi.fin < Date.now()) echecs.delete(cle);
-  else if (suivi?.total >= 5) throw new HttpError(429, "Trop de tentatives. Réessayez dans quelques minutes.");
-  let compte = null;
-  if (egal(email, emailAdmin())) {
-    if (egal(motDePasse, process.env.APP_ADMIN_PASSWORD || "admin123")) compte = { nom: "Administrateur", email, role: "admin" };
-  } else {
-    const membre = await db.collection("utilisateurs").findOne({ email });
-    if (await verifier(motDePasse, membre?.motDePasse ?? empreinteFictive) && membre) compte = membre;
-  }
-  if (!compte) {
-    if (echecs.size > 1000) echecs.clear();
-    echecs.set(cle, { total: (echecs.get(cle)?.total ?? 0) + 1, fin: Date.now() + 5 * 60e3 });
-    throw new HttpError(401, "Identifiants incorrects.");
-  }
-  echecs.delete(cle);
-  return ouvrirSession(compte);
-}
-
-// Vingt inscriptions par heure et par adresse IP au maximum.
-const inscriptions = new Map();
-
-export async function inscrire(donnees = {}, adresse = "") {
-  const nom = lireTexte(donnees.nom, "Nom", { max: 80 });
-  const email = lireEmail(donnees.email);
-  const motDePasse = donnees.password;
-  if (typeof motDePasse !== "string" || motDePasse.length < 8 || motDePasse.length > 200) {
-    throw new HttpError(400, "Le mot de passe doit contenir au moins 8 caractères.");
-  }
-  if (email === emailAdmin()) throw new HttpError(409, "Un compte existe déjà avec cet e-mail.");
-  const suivi = inscriptions.get(adresse);
-  const actif = suivi && suivi.fin > Date.now() ? suivi : { total: 0, fin: Date.now() + 3600e3 };
-  if (actif.total >= 20) throw new HttpError(429, "Trop d'inscriptions. Réessayez plus tard.");
-  if (inscriptions.size > 1000) inscriptions.clear();
-  const compte = { nom, email, role: "membre", motDePasse: await hacher(motDePasse), dateCreation: new Date() };
-  try {
-    await db.collection("utilisateurs").insertOne(compte);
-  } catch (erreur) {
-    if (erreur.code === 11000) throw new HttpError(409, "Un compte existe déjà avec cet e-mail.");
-    throw erreur;
-  }
-  inscriptions.set(adresse, { ...actif, total: actif.total + 1 });
-  return ouvrirSession(compte);
-}
-
-export async function supprimerCompte({ email, role }) {
-  if (role !== "membre") throw new HttpError(403, "Le compte d'administration ne peut pas être supprimé.");
-  await db.collection("utilisateurs").deleteOne({ email });
-}
-
-// Un membre consulte, ajoute et modifie ; seul l'administrateur supprime ou reconstruit le graphe.
-export function limiterMembres(req, _res, next) {
-  const reserve = req.method === "DELETE" || req.path === "/supervision/reconstruire";
-  next(reserve && req.utilisateur.role !== "admin" ? new HttpError(403, "Action réservée à l'administrateur.") : undefined);
-}
-
-export function exigerConnexion(req, _res, next) {
-  const [charge, signature] = String(req.headers.authorization ?? "").replace(/^Bearer /, "").split(".");
-  if (charge && signature && egal(signature, signer(charge))) {
-    const session = JSON.parse(Buffer.from(charge, "base64url"));
-    if (session.exp > Date.now()) {
-      req.utilisateur = session;
-      return next();
+export async function renouveler(req, res) {
+  const jeton = req.cookies?.[COOKIE];
+  const refuser = () => {
+    res.clearCookie(COOKIE, optionsCookie);
+    throw new HttpError(401, "Session expirée. Reconnectez-vous.");
+  };
+  if (typeof jeton !== "string") return refuser();
+  const empreinte = empreinteJeton(jeton);
+  const maintenant = new Date();
+  const suivant = nouveauJeton();
+  let session = await sessions().findOneAndUpdate(
+    { empreinte, expire: { $gt: maintenant } },
+    { $set: { empreinte: empreinteJeton(suivant), precedente: empreinte, rotation: maintenant, expire: new Date(+maintenant + DUREE_SESSION) } }
+  );
+  if (session) res.cookie(COOKIE, suivant, { ...optionsCookie, maxAge: DUREE_SESSION });
+  else {
+    session = await sessions().findOne({ precedente: empreinte, expire: { $gt: maintenant } });
+    if (!session) return refuser();
+    if (maintenant - session.rotation > TOLERANCE) {
+      // Un ancien jeton qui ressert signale un vol probable : la session entière est fermée.
+      await sessions().deleteOne({ _id: session._id });
+      return refuser();
     }
   }
-  next(new HttpError(401, "Connexion requise."));
+  const compte = await db.collection("utilisateurs").findOne({ _id: session.compteId });
+  if (!compte || compte.actif === false) return refuser();
+  return { token: signer(compte, session._id), utilisateur: profilPublic(compte) };
+}
+
+export async function fermerSession(req, res) {
+  const jeton = req.cookies?.[COOKIE];
+  if (typeof jeton === "string") {
+    const empreinte = empreinteJeton(jeton);
+    await sessions().deleteOne({ $or: [{ empreinte }, { precedente: empreinte }] });
+  }
+  res.clearCookie(COOKIE, optionsCookie);
+}
+
+export const fermerSessions = (compteId, sauf) =>
+  sessions().deleteMany({ compteId, ...(sauf && { _id: { $ne: sauf } }) });
+
+export async function exigerConnexion(req, _res, next) {
+  try {
+    const { sub, sid } = lireJeton(String(req.headers.authorization ?? "").replace(/^Bearer /, ""));
+    const [compte, session] = await Promise.all([
+      db.collection("utilisateurs").findOne({ _id: new ObjectId(sub) }, { projection: { motDePasse: 0 } }),
+      sessions().findOne({ _id: new ObjectId(sid), expire: { $gt: new Date() } }, { projection: { _id: 1 } })
+    ]);
+    if (!compte || !session || compte.actif === false) throw new HttpError(401, "Connexion requise.");
+    req.compte = compte;
+    req.sessionId = session._id;
+    next();
+  } catch (erreur) {
+    next(erreur instanceof HttpError || erreur.name?.startsWith("Mongo") ? erreur : new HttpError(401, "Connexion requise."));
+  }
+}
+
+export const estAdmin = req => req.compte?.role === "admin";
+
+export function exigerAdmin(req, _res, next) {
+  next(estAdmin(req) ? undefined : new HttpError(403, "Action réservée à l'administrateur."));
+}
+
+// Un visiteur consulte le catalogue ; seul l'administrateur le modifie.
+export function lectureOuAdmin(req, res, next) {
+  return req.method === "GET" ? next() : exigerAdmin(req, res, next);
 }

@@ -1,5 +1,4 @@
 // Compare les requêtes métier sans et avec index, et montre la répartition par shard.
-import "dotenv/config";
 import { client, connectDb, db } from "../src/db.js";
 import { comparerIndex } from "../src/services/supervisionService.js";
 import { driver } from "../src/services/graph.js";
