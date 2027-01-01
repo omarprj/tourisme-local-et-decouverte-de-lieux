@@ -169,10 +169,6 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       RATE_LIMIT: ${RATE_LIMIT:-}
       LOG_LEVEL: ${LOG_LEVEL:-}
-      METRICS_TOKEN: ${METRICS_TOKEN:-}
-      SMTP_URL: ${SMTP_URL:-}
-      MAIL_FROM: ${MAIL_FROM:-}
-      EMAIL_VERIFICATION: ${EMAIL_VERIFICATION:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

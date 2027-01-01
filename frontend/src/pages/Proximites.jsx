@@ -3,16 +3,7 @@ import { Plus } from "lucide-react";
 import { api } from "../api.js";
 import { Actions, Chargement, Confirmation, Entete, Formulaire, Tableau, useDonnees, useNotifier } from "../ui.jsx";
 
-const RAD = Math.PI / 180;
-function distance(a, b) {
-  if (a?.latitude == null || b?.latitude == null) return "—";
-  const h = Math.sin((b.latitude - a.latitude) * RAD / 2) ** 2 + Math.cos(a.latitude * RAD) * Math.cos(b.latitude * RAD) * Math.sin((b.longitude - a.longitude) * RAD / 2) ** 2;
-  const km = 12742 * Math.asin(Math.sqrt(h));
-  if (km < 0.05) return "moins de 50 m";
-  return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} km`;
-}
-
-export default function Proximites({ ouvrirLieu }) {
+export default function Proximites() {
   const notifier = useNotifier();
   const [donnees, recharger] = useDonnees("/proximites", "/lieux");
   const [ajout, setAjout] = useState(false);
@@ -29,10 +20,9 @@ export default function Proximites({ ouvrirLieu }) {
     <Tableau lignes={lignes} vide="Aucune proximité."
       filtres={<select aria-label="Ville" value={ville} onChange={e => setVille(e.target.value)}><option value="">Toutes les villes</option>{villes.map(v => <option key={v}>{v}</option>)}</select>}
       colonnes={[
-        ["Lieu A", p => <button className="lien-texte" onClick={() => ouvrirLieu(p.lieuAId)}>{lieu.get(p.lieuAId)?.nom}</button>, p => lieu.get(p.lieuAId)?.nom],
-        ["Lieu B", p => <button className="lien-texte" onClick={() => ouvrirLieu(p.lieuBId)}>{lieu.get(p.lieuBId)?.nom}</button>, p => lieu.get(p.lieuBId)?.nom],
+        ["Lieu A", p => lieu.get(p.lieuAId)?.nom, p => lieu.get(p.lieuAId)?.nom],
+        ["Lieu B", p => lieu.get(p.lieuBId)?.nom, p => lieu.get(p.lieuBId)?.nom],
         ["Ville", p => lieu.get(p.lieuAId)?.ville],
-        ["À vol d'oiseau", p => distance(lieu.get(p.lieuAId), lieu.get(p.lieuBId))],
         ["Actions", p => <Actions libelle="Retirer" onSupprimer={() => setSuppression(p)} />]
       ]} />
     {ajout && <Formulaire titre="Nouvelle proximité" champs={[{ nom: "lieuAId", libelle: "Premier lieu", options }, { nom: "lieuBId", libelle: "Deuxième lieu (même ville)", options }]}

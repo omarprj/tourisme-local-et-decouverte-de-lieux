@@ -10,8 +10,7 @@ export function listerVisites(visiteurId) {
   return (visiteurId ? curseur : curseur.limit(200)).toArray();
 }
 
-// apres(session, visite) : écriture supplémentaire dans la même transaction (l'avis du visiteur).
-export async function creerVisite(donnees = {}, apres = null) {
+export async function creerVisite(donnees = {}) {
   const visite = {
     visiteurId: lireId(donnees.visiteurId, "Visiteur"),
     lieuId: lireId(donnees.lieuId, "Lieu"),
@@ -25,14 +24,13 @@ export async function creerVisite(donnees = {}, apres = null) {
     const document = { ...visite };
     await db.collection("visites").insertOne(document, { session });
     await enfiler(session, operationVisite(visite.visiteurId, visite.lieuId));
-    if (apres) await apres(session, document);
     return document;
   });
   viderCache();
   return creee;
 }
 
-export async function modifierVisite(id, donnees = {}, proprietaire = null) {
+export async function modifierVisite(id, donnees = {}) {
   const _id = lireId(id, "Visite");
   const champs = Object.keys(donnees);
   if (!champs.length || champs.some(champ => champ !== "date" && champ !== "note")) {
@@ -42,7 +40,7 @@ export async function modifierVisite(id, donnees = {}, proprietaire = null) {
   if ("date" in donnees) modification.date = lireDateVisite(donnees.date);
   if ("note" in donnees) modification.note = lireNote(donnees.note);
   const modifiee = await transaction(async session => {
-    const existante = await db.collection("visites").findOne({ _id, ...(proprietaire && { visiteurId: proprietaire }) }, { session });
+    const existante = await db.collection("visites").findOne({ _id }, { session });
     if (!existante) throw new HttpError(404, "Visite introuvable.");
     // visiteurId (clé de shard) dans le filtre : la mise à jour vise un seul shard.
     await db.collection("visites").updateOne(
@@ -55,16 +53,13 @@ export async function modifierVisite(id, donnees = {}, proprietaire = null) {
   return modifiee;
 }
 
-export async function supprimerVisite(id, proprietaire = null) {
+export async function supprimerVisite(id) {
   const _id = lireId(id, "Visite");
   await transaction(async session => {
-    const visite = await db.collection("visites").findOne({ _id, ...(proprietaire && { visiteurId: proprietaire }) }, { session });
+    const visite = await db.collection("visites").findOne({ _id }, { session });
     if (!visite) throw new HttpError(404, "Visite introuvable.");
     await db.collection("visites").deleteOne({ _id, visiteurId: visite.visiteurId }, { session });
-    // Un avis suppose une visite : il disparaît avec la dernière.
-    const { visiteurId, lieuId } = visite;
-    if (!await db.collection("visites").findOne({ visiteurId, lieuId }, { session })) await db.collection("avis").deleteOne({ visiteurId, lieuId }, { session });
-    await enfiler(session, operationVisite(visiteurId, lieuId));
+    await enfiler(session, operationVisite(visite.visiteurId, visite.lieuId));
   });
   viderCache();
 }

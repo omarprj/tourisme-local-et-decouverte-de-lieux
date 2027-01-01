@@ -8,15 +8,11 @@ export let db;
 const JOUR = 86400;
 const INDEX = [
   ["utilisateurs", { email: 1 }, { unique: true }],
-  ["utilisateurs", { visiteurId: 1 }],
   // Sessions et jetons expirés : supprimés automatiquement par MongoDB (index TTL).
   ["sessions", { empreinte: 1 }],
   ["sessions", { precedente: 1 }],
   ["sessions", { compteId: 1 }],
   ["sessions", { expire: 1 }, { expireAfterSeconds: 0 }],
-  ["jetons", { empreinte: 1 }, { unique: true }],
-  ["jetons", { compteId: 1, type: 1 }],
-  ["jetons", { expire: 1 }, { expireAfterSeconds: 0 }],
   ["visiteurs", { email: 1 }, { unique: true }],
   ["categories", { nom: 1 }, { unique: true }],
   ["lieux", { ville: 1, nom: 1 }],
@@ -30,14 +26,6 @@ const INDEX = [
   ["visites", { visiteurId: "hashed" }],
   ["proximites", { lieuAId: 1, lieuBId: 1 }, { unique: true }],
   ["proximites", { lieuBId: 1 }],
-  ["favoris", { visiteurId: 1, lieuId: 1 }, { unique: true }],
-  ["favoris", { lieuId: 1 }],
-  ["avis", { visiteurId: 1, lieuId: 1 }, { unique: true }],
-  ["avis", { lieuId: 1, date: -1 }],
-  ["signalements", { statut: 1, date: -1 }],
-  ["signalements", { lieuId: 1 }],
-  ["notifications", { compteId: 1, date: -1 }],
-  ["notifications", { date: 1 }, { expireAfterSeconds: 90 * JOUR }],
   ["sync", { etat: 1, version: 1 }],
   ["sync", { dateSync: 1 }, { expireAfterSeconds: 7 * JOUR }]
 ];

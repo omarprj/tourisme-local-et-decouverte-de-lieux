@@ -13,8 +13,7 @@ async function fiches(ids) {
   const nomsCategories = new Map(categories.map(c => [String(c._id), c.nom]));
   return new Map(lieux.map(l => [String(l._id), {
     id: String(l._id), nom: l.nom, ville: l.ville,
-    categorie: nomsCategories.get(String(l.categorieId)), categorieId: String(l.categorieId), photo: l.photos?.[0]
-  }]));
+    categorie: nomsCategories.get(String(l.categorieId)), categorieId: String(l.categorieId)  }]));
 }
 
 async function lieuxVisites(visiteurId) {
@@ -28,18 +27,17 @@ async function exigerVisiteur(id) {
   }
 }
 
-export async function decouvrir({ visiteurId, visiteurA, visiteurB, lieuId, ville, categorieId }) {
+export async function decouvrir({ visiteurId, visiteurA, visiteurB, lieuId, ville }) {
   if (visiteurId) await exigerVisiteur(visiteurId);
   if (lieuId) lireId(lieuId, "Lieu");
-  if (categorieId) lireId(categorieId, "Catégorie");
   if (visiteurA || visiteurB) {
     if (!visiteurA || !visiteurB || visiteurA === visiteurB) throw new HttpError(400, "Choisissez deux visiteurs distincts.");
     await exigerVisiteur(visiteurA);
     await exigerVisiteur(visiteurB);
   }
   const villeVoulue = String(ville ?? "").trim().toLowerCase();
-  const garder = lieu => (!villeVoulue || lieu.ville.toLowerCase() === villeVoulue) &&
-    (!categorieId || lieu.categorieId === categorieId);
+  // La ville filtre les suggestions de nouveaux lieux, pas l'exploration des proximités.
+  const garder = lieu => !villeVoulue || lieu.ville.toLowerCase() === villeVoulue;
   const resultat = {};
   const visites = visiteurId ? await lieuxVisites(visiteurId) : new Set();
 
@@ -60,7 +58,7 @@ export async function decouvrir({ visiteurId, visiteurA, visiteurB, lieuId, vill
     const lignes = await lieuxProches(lieuId);
     const lieux = await fiches(lignes.map(x => x.id));
     resultat.lieuxProches = lignes
-      .filter(x => lieux.has(x.id) && garder(lieux.get(x.id)))
+      .filter(x => lieux.has(x.id))
       .map(x => ({ ...lieux.get(x.id), distance: x.distance, dejaVisite: visites.has(x.id) }));
   }
   if (visiteurA && visiteurB) {

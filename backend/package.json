@@ -9,12 +9,9 @@
     "import:graph": "node scripts/import-graph.js",
     "explain": "node scripts/explain.js",
     "test": "node --test --test-concurrency=1",
-    "sauvegarder": "node scripts/sauvegarder.js",
-    "restaurer": "node scripts/restaurer.js",
     "admin:reinitialiser": "node scripts/reinitialiser-admin.js",
     "test:unitaires": "node --test test/unitaires.test.js",
-    "test:integration": "node --test --test-concurrency=1 test/scenario.test.js test/parcours.test.js test/securite.test.js",
-    "test:charge": "node scripts/charge.js"
+    "test:integration": "node --test --test-concurrency=1 test/scenario.test.js"
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",
@@ -25,10 +22,7 @@
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "mongodb": "^7.10.1",
-    "neo4j-driver": "^5.28.1",
-    "nodemailer": "^11.4.1",
-    "pdfkit": "^0.21.0",
-    "prom-client": "^15.1.3"
+    "neo4j-driver": "^5.28.1"
   },
   "engines": {
     "node": ">=20.19"

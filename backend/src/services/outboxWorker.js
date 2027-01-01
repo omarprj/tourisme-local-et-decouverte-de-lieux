@@ -63,13 +63,6 @@ async function preparer({ typeEntite, entiteId, refs }) {
     ]];
   }
 
-  if (typeEntite === "Favori") {
-    const { visiteurId, lieuId } = refs;
-    const favori = await db.collection("favoris").findOne({ visiteurId: new ObjectId(visiteurId), lieuId: new ObjectId(lieuId) });
-    if (!favori) return [["MATCH (:Visiteur {id: $visiteurId})-[r:A_FAVORI]->(:Lieu {id: $lieuId}) DELETE r", { visiteurId, lieuId }]];
-    return [["MERGE (v:Visiteur {id: $visiteurId}) MERGE (l:Lieu {id: $lieuId}) MERGE (v)-[:A_FAVORI]->(l)", { visiteurId, lieuId }]];
-  }
-
   throw new Error(`Type d'opération inconnu : ${typeEntite}`);
 }
 
@@ -206,24 +199,6 @@ export async function lireStatutSync() {
     db.collection("meta").findOne({ _id: "synchronisation" })
   ]);
   return { enAttente, derniereReussite: meta?.derniereReussite ?? null };
-}
-
-// Détail pour la page Supervision et les métriques.
-export async function detailSync() {
-  const sync = db.collection("sync");
-  const [parEtat, plusAncienne, erreurs, statut] = await Promise.all([
-    sync.aggregate([{ $group: { _id: "$etat", total: { $sum: 1 } } }]).toArray(),
-    sync.findOne({ etat: { $in: ["pending", "error"] } }, { sort: { version: 1 }, projection: { dateModification: 1 } }),
-    sync.find({ etat: { $in: ["error", "echec"] } }, { projection: { typeEntite: 1, operation: 1, version: 1, etat: 1, erreur: 1, tentatives: 1, prochainEssai: 1 } })
-      .sort({ version: 1 }).limit(20).toArray(),
-    lireStatutSync()
-  ]);
-  const total = etat => parEtat.find(x => x._id === etat)?.total ?? 0;
-  return {
-    ...statut, aReprendre: total("error"), echecs: total("echec"), reussies7Jours: total("synced"),
-    retardSecondes: plusAncienne ? Math.max(0, Math.round((Date.now() - plusAncienne.dateModification) / 1000)) : 0,
-    panne, derniereErreur: panne?.message ?? erreurs[0]?.erreur ?? null, erreurs, essaisMax: ESSAIS_MAX
-  };
 }
 
 // Relance les opérations abandonnées, une fois leur cause corrigée.

@@ -64,20 +64,3 @@ export function CourbeMois({ points, enCours }) {
     </div>}
   </div>;
 }
-
-// Barres horizontales d'une seule teinte : la longueur porte la valeur, le texte reste lisible.
-export function Barres({ lignes }) {
-  const max = Math.max(1, ...lignes.map(l => l.valeur));
-  return <ul className="barres">{lignes.map(({ cle, libelle, valeur, detail, icone, onClick }) => {
-    const contenu = <><span className="barre-nom">{icone}{libelle}</span><span className="piste"><i style={{ width: `${valeur / max * 100}%` }} /></span><b>{nombre(valeur)}</b><small>{detail}</small></>;
-    return <li key={cle}>{onClick ? <button type="button" onClick={onClick}>{contenu}</button> : <div>{contenu}</div>}</li>;
-  })}</ul>;
-}
-
-export function RepartitionNotes({ parNote }) {
-  const total = parNote.reduce((s, n) => s + n.visites, 0) || 1;
-  return <ul className="barres notes">{parNote.map(n => <li key={n.note}><div>
-    <span className="barre-nom">{n.note} <span className="astre" aria-label="étoiles">★</span></span>
-    <span className="piste"><i style={{ width: `${n.visites / total * 100}%` }} /></span><b>{n.visites && n.visites / total < 0.005 ? "< 1" : Math.round(n.visites / total * 100)} %</b><small>{nombre(n.visites)}</small>
-  </div></li>)}</ul>;
-}

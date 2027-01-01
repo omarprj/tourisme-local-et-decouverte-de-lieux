@@ -21,14 +21,8 @@ export const config = {
     motDePasse: env.APP_ADMIN_PASSWORD || "admin123"
   },
   limiteParMinute: entier(env.RATE_LIMIT, 600),
-  jetonMetriques: env.METRICS_TOKEN || "",
-  smtp: env.SMTP_URL || "",
-  expediteur: env.MAIL_FROM || "Tourisme local <no-reply@tourisme.local>",
-  dossierCourriers: env.MAIL_DIR || "courriers",
   cookieSecurise: (env.APP_URL ?? "").startsWith("https://")
 };
-// Sans serveur d'e-mail, exiger la vérification bloquerait tous les nouveaux comptes.
-config.verificationRequise = env.EMAIL_VERIFICATION ? env.EMAIL_VERIFICATION === "requise" : Boolean(config.smtp);
 config.motDePasseInitialFaible = MOTS_DE_PASSE_FAIBLES.includes(config.admin.motDePasse) || config.admin.motDePasse.length < 12;
 
 export function verifierConfiguration() {

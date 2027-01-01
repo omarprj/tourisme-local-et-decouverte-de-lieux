@@ -35,19 +35,14 @@ export function operationVisite(visiteurId, lieuId) {
   return { typeEntite: "Visite", entiteId: `${refs.visiteurId}:${refs.lieuId}`, refs };
 }
 
-export function operationFavori(visiteurId, lieuId) {
-  return { ...operationVisite(visiteurId, lieuId), typeEntite: "Favori" };
-}
-
 // Import initial (ou reconstruction) du graphe : nœuds d'abord, relations ensuite.
 export async function enfilerToutLeGraphe() {
-  const [categories, visiteurs, lieux, proximites, couples, favoris] = await Promise.all([
+  const [categories, visiteurs, lieux, proximites, couples] = await Promise.all([
     db.collection("categories").find({}, { projection: { _id: 1 } }).toArray(),
     db.collection("visiteurs").find({}, { projection: { _id: 1 } }).toArray(),
     db.collection("lieux").find({}, { projection: { _id: 1 } }).toArray(),
     db.collection("proximites").find({}).toArray(),
-    db.collection("visites").aggregate([{ $group: { _id: { v: "$visiteurId", l: "$lieuId" } } }]).toArray(),
-    db.collection("favoris").find({}).toArray()
+    db.collection("visites").aggregate([{ $group: { _id: { v: "$visiteurId", l: "$lieuId" } } }]).toArray()
   ]);
   const operations = [
     ...categories.map(c => ({ typeEntite: "Categorie", entiteId: c._id })),
@@ -58,8 +53,7 @@ export async function enfilerToutLeGraphe() {
       entiteId: p._id,
       refs: { lieuAId: String(p.lieuAId), lieuBId: String(p.lieuBId) }
     })),
-    ...couples.map(({ _id }) => operationVisite(_id.v, _id.l)),
-    ...favoris.map(f => operationFavori(f.visiteurId, f.lieuId))
+    ...couples.map(({ _id }) => operationVisite(_id.v, _id.l))
   ];
   for (let debut = 0; debut < operations.length; debut += 500) {
     await transaction(session => enfiler(session, ...operations.slice(debut, debut + 500)));

@@ -7,6 +7,8 @@ import { db } from "../db.js";
 import { HttpError } from "../errors.js";
 import { empreinteJeton, nouveauJeton } from "./motDePasse.js";
 
+// Seul l'administrateur ouvre l'interface de gestion. Un visiteur est une fiche métier, pas un compte.
+const autorise = compte => Boolean(compte) && compte.role === "admin";
 const DUREE_ACCES = 15 * 60;
 const DUREE_SESSION = 7 * 86400e3;
 // Deux onglets peuvent renouveler en même temps : l'ancien jeton reste accepté pendant ce délai.
@@ -18,9 +20,7 @@ const optionsCookie = { httpOnly: true, sameSite: "strict", secure: config.cooki
 const sessions = () => db.collection("sessions");
 
 export const profilPublic = compte => ({
-  id: String(compte._id), nom: compte.nom, email: compte.email, role: compte.role,
-  visiteurId: compte.visiteurId ? String(compte.visiteurId) : null,
-  emailVerifie: Boolean(compte.emailVerifie), motDePasseInitial: Boolean(compte.motDePasseInitial)
+  id: String(compte._id), nom: compte.nom, email: compte.email, role: compte.role
 });
 
 const signer = (compte, sessionId) => jwt.sign({ role: compte.role, sid: String(sessionId) }, config.secret,
@@ -66,7 +66,7 @@ export async function renouveler(req, res) {
     }
   }
   const compte = await db.collection("utilisateurs").findOne({ _id: session.compteId });
-  if (!compte || compte.actif === false) return refuser();
+  if (!autorise(compte)) return refuser();
   return { token: signer(compte, session._id), utilisateur: profilPublic(compte) };
 }
 
@@ -79,8 +79,6 @@ export async function fermerSession(req, res) {
   res.clearCookie(COOKIE, optionsCookie);
 }
 
-export const fermerSessions = (compteId, sauf) =>
-  sessions().deleteMany({ compteId, ...(sauf && { _id: { $ne: sauf } }) });
 
 export async function exigerConnexion(req, _res, next) {
   try {
@@ -89,7 +87,7 @@ export async function exigerConnexion(req, _res, next) {
       db.collection("utilisateurs").findOne({ _id: new ObjectId(sub) }, { projection: { motDePasse: 0 } }),
       sessions().findOne({ _id: new ObjectId(sid), expire: { $gt: new Date() } }, { projection: { _id: 1 } })
     ]);
-    if (!compte || !session || compte.actif === false) throw new HttpError(401, "Connexion requise.");
+    if (!autorise(compte) || !session) throw new HttpError(401, "Connexion requise.");
     req.compte = compte;
     req.sessionId = session._id;
     next();
@@ -98,13 +96,3 @@ export async function exigerConnexion(req, _res, next) {
   }
 }
 
-export const estAdmin = req => req.compte?.role === "admin";
-
-export function exigerAdmin(req, _res, next) {
-  next(estAdmin(req) ? undefined : new HttpError(403, "Action réservée à l'administrateur."));
-}
-
-// Un visiteur consulte le catalogue ; seul l'administrateur le modifie.
-export function lectureOuAdmin(req, res, next) {
-  return req.method === "GET" ? next() : exigerAdmin(req, res, next);
-}

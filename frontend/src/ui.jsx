@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Database, Inbox, Pencil, Search, Star, Trash2, X } from "lucide-react";
-import { api, estAdmin } from "./api.js";
+import { api } from "./api.js";
 
 const Notifier = createContext(() => {});
 export const useNotifier = () => useContext(Notifier);
@@ -107,19 +107,6 @@ export function Confirmation({ message, onConfirmer, onFermer, titre = "Confirme
   </Modal>;
 }
 
-// Pagination d'une liste découpée par le serveur.
-export function Pages({ page, pages, total, onPage }) {
-  return <div className="pagination"><span>{total.toLocaleString("fr-FR")} résultat(s)</span>
-    {pages > 1 && <div><button className="secondaire" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={16} aria-hidden="true" />Précédent</button><span>{page} / {pages}</span><button className="secondaire" disabled={page >= pages} onClick={() => onPage(page + 1)}>Suivant<ChevronRight size={16} aria-hidden="true" /></button></div>}</div>;
-}
-
-// Valeur stable : attend une courte pause dans la saisie avant d'interroger le serveur.
-export function useDiffere(valeur, delai = 300) {
-  const [stable, setStable] = useState(valeur);
-  useEffect(() => { const m = setTimeout(() => setStable(valeur), delai); return () => clearTimeout(m); }, [valeur, delai]);
-  return stable;
-}
-
 // Tableau avec recherche et pagination. colonnes : [titre, rendu, texte recherché]
 export function Tableau({ colonnes, lignes, vide, recherche = true, filtres, onLigne }) {
   const [texte, setTexte] = useState("");
@@ -146,7 +133,7 @@ export function Tableau({ colonnes, lignes, vide, recherche = true, filtres, onL
 export const Actions = ({ onModifier, onSupprimer, children, libelle = "Supprimer" }) => <div className="actions-ligne">
   {children}
   {onModifier && <button className="discret" onClick={onModifier}><Pencil size={15} aria-hidden="true" />Modifier</button>}
-  {onSupprimer && estAdmin() && <button className="discret rouge" onClick={onSupprimer}><Trash2 size={15} aria-hidden="true" />{libelle}</button>}
+  {onSupprimer && <button className="discret rouge" onClick={onSupprimer}><Trash2 size={15} aria-hidden="true" />{libelle}</button>}
 </div>;
 
 export function EtatSync() {

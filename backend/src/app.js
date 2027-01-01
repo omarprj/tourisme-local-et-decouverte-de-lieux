@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
@@ -7,24 +7,18 @@ import helmet from "helmet";
 import { config } from "./config.js";
 import { db } from "./db.js";
 import { asyncHandler, HttpError } from "./errors.js";
-import { exigerAdmin, exigerConnexion, lectureOuAdmin } from "./lib/auth.js";
+import { exigerConnexion } from "./lib/auth.js";
 import { journal } from "./lib/journal.js";
-import { mesurerRequetes, noterSync, registre } from "./lib/metriques.js";
 import { refuserOperateurs } from "./lib/validation.js";
 import authRouter from "./routes/auth.js";
-import avisRouter from "./routes/avis.js";
 import categoriesRouter from "./routes/categories.js";
 import dashboardRouter from "./routes/dashboard.js";
 import lieuxRouter from "./routes/lieux.js";
-import moiRouter from "./routes/moi.js";
 import proximitesRouter from "./routes/proximites.js";
-import signalementsRouter from "./routes/signalements.js";
-import supervisionRouter from "./routes/supervision.js";
-import utilisateursRouter from "./routes/utilisateurs.js";
 import visitesRouter from "./routes/visites.js";
 import visiteursRouter from "./routes/visiteurs.js";
 import { driver } from "./services/graph.js";
-import { detailSync, lireStatutSync } from "./services/outboxWorker.js";
+import { lireStatutSync } from "./services/outboxWorker.js";
 
 export const app = express();
 // Derrière nginx : l'adresse du client est lue dans X-Forwarded-For.
@@ -37,13 +31,12 @@ app.use((req, res, next) => {
   res.setHeader("X-Request-Id", req.id);
   next();
 });
-app.use(mesurerRequetes);
 // L'API ne sert que du JSON et des fichiers : rien ne doit pouvoir s'y exécuter.
 app.use(helmet({
   contentSecurityPolicy: { useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
   strictTransportSecurity: config.cookieSecurise ? undefined : false
 }));
-if (config.origines.length) app.use(cors({ origin: config.origines, credentials: true, exposedHeaders: ["Content-Disposition"] }));
+if (config.origines.length) app.use(cors({ origin: config.origines, credentials: true }));
 
 // Protection CSRF, en plus du cookie SameSite=Strict : un navigateur annonce toujours l'origine d'une écriture.
 const autorisees = new Set([new URL(config.urlPublique).origin, ...config.origines]);
@@ -69,13 +62,6 @@ app.get("/api/health/ready", asyncHandler(async (_req, res) => {
   ]);
   res.status(mongo ? 200 : 503).json({ status: mongo ? (neo4j ? "ok" : "degrade") : "indisponible", mongodb: mongo, neo4j });
 }));
-const empreinte = texte => createHash("sha256").update(texte).digest();
-app.get("/api/metrics", asyncHandler(async (req, res) => {
-  const recu = String(req.headers.authorization ?? "").replace(/^Bearer /, "");
-  if (!config.jetonMetriques || !timingSafeEqual(empreinte(recu), empreinte(config.jetonMetriques))) throw new HttpError(404, "Ressource introuvable.");
-  noterSync(await detailSync());
-  res.type(registre.contentType).send(await registre.metrics());
-}));
 
 app.use("/api", limiter(config.limiteParMinute));
 app.use(express.json({ limit: "100kb" }));
@@ -86,18 +72,14 @@ app.use("/api", (_req, res, next) => { res.setHeader("Cache-Control", "no-store"
 
 app.use("/api/auth", limiter(Math.max(10, Math.round(config.limiteParMinute / 10))), authRouter);
 app.use("/api", exigerConnexion);
-app.use("/api/moi", moiRouter);
+// Les cinq écrans de gestion.
 app.use("/api/lieux", lieuxRouter);
-app.use("/api/signalements", signalementsRouter);
+app.use("/api/categories", categoriesRouter);
+app.use("/api/proximites", proximitesRouter);
+app.use("/api/visiteurs", visiteursRouter);
+app.use("/api/visites", visitesRouter);
 app.use("/api/dashboard", dashboardRouter);
 app.get("/api/sync", asyncHandler(async (_req, res) => res.json(await lireStatutSync())));
-app.use("/api/categories", lectureOuAdmin, categoriesRouter);
-app.use("/api/proximites", lectureOuAdmin, proximitesRouter);
-app.use("/api/visiteurs", exigerAdmin, visiteursRouter);
-app.use("/api/visites", exigerAdmin, visitesRouter);
-app.use("/api/avis", exigerAdmin, avisRouter);
-app.use("/api/utilisateurs", exigerAdmin, utilisateursRouter);
-app.use("/api/supervision", exigerAdmin, supervisionRouter);
 app.use("/api", (_req, _res, next) => next(new HttpError(404, "Ressource introuvable.")));
 
 // Gestion centralisée des erreurs : l'utilisateur reçoit un message clair, le détail reste dans le journal.

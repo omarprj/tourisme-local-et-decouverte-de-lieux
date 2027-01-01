@@ -2,11 +2,10 @@ import { app } from "./app.js";
 import { config, verifierConfiguration } from "./config.js";
 import { client, connectDb } from "./db.js";
 import { journal } from "./lib/journal.js";
-import { migrer } from "./migrations.js";
 import { seedDemo } from "./seed.js";
 import { assurerAdministrateur } from "./services/compteService.js";
 import { driver } from "./services/graph.js";
-import { arreterWorker, demarrerWorker } from "./services/outboxWorker.js";
+import { arreterWorker, demarrerWorker, relancerEchecs } from "./services/outboxWorker.js";
 
 try {
   verifierConfiguration();
@@ -16,8 +15,9 @@ try {
 }
 await connectDb();
 await seedDemo();
-await migrer();
 await assurerAdministrateur();
+// Les opérations abandonnées avant le redémarrage sont reprises.
+await relancerEchecs();
 demarrerWorker();
 const server = app.listen(config.port, "0.0.0.0", () => journal.info(`API tourisme disponible sur le port ${config.port}.`));
 

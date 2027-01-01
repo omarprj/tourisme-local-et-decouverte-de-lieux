@@ -1,85 +1,129 @@
-import { useState } from "react";
-import { ArrowDownRight, ArrowUpRight, CalendarCheck, Download, FileText, MapPin, Minus, Star, Users } from "lucide-react";
-import { estAdmin, jourLocal, telecharger } from "../api.js";
-import { apparence } from "../categories.jsx";
-import { Barres, CourbeMois, Donnees, RepartitionNotes, nomMois } from "../charts.jsx";
-import { Chargement, Entete, Etoiles, Source, Vide, useDonnees, useNotifier } from "../ui.jsx";
+// Dashboard du cahier des charges : chaque résultat indique la base qui l'a produit.
+import { useEffect, useState } from "react";
+import { afficherMoment, api, jourLocal } from "../api.js";
+import { CourbeMois, Donnees, nomMois } from "../charts.jsx";
+import { Chargement, Entete, Source, Tableau, Vide, useDonnees, useNotifier } from "../ui.jsx";
 
 const nombre = n => n.toLocaleString("fr-FR");
 const decimal = n => n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function Evolution({ actuel, avant, points }) {
-  if (!avant || actuel === null) return <small className="evolution">Pas de période comparable</small>;
-  const ecart = points ? actuel - avant : (actuel - avant) / avant * 100;
-  const nul = Math.abs(ecart) < 0.05;
-  const Icone = nul ? Minus : ecart > 0 ? ArrowUpRight : ArrowDownRight;
-  return <small className={`evolution ${nul ? "" : ecart > 0 ? "hausse" : "baisse"}`}><Icone size={14} aria-hidden="true" /><b>{ecart > 0 ? "+" : ""}{ecart.toLocaleString("fr-FR", { maximumFractionDigits: points ? 2 : 1 })}{points ? " pt" : " %"}</b> par rapport à la période précédente</small>;
+// État de la file : les résultats Neo4j sont relus dès qu'une synchronisation aboutit.
+function useSync() {
+  const [sync, setSync] = useState(null);
+  useEffect(() => {
+    const lire = () => api("/sync").then(setSync).catch(() => {});
+    lire();
+    const minuterie = setInterval(lire, 4000);
+    return () => clearInterval(minuterie);
+  }, []);
+  return sync;
 }
 
-const Indicateur = ({ libelle, valeur, Icone, children }) => <article className="panneau indicateur"><span className="pastille"><Icone size={18} aria-hidden="true" /></span><h2>{libelle}</h2><strong>{valeur}</strong>{children}</article>;
+function useNeo4j(corps, version) {
+  const notifier = useNotifier();
+  const [etat, setEtat] = useState({});
+  const cle = JSON.stringify(corps);
+  useEffect(() => {
+    let actif = true;
+    if (corps) api("/dashboard/neo4j", { method: "POST", body: corps })
+      .then(resultat => actif && setEtat({ cle, resultat })).catch(e => notifier(e.message, "erreur"));
+    return () => { actif = false; };
+  }, [cle, version]);
+  return etat.cle === cle ? etat.resultat : null;
+}
+
+const Choix = ({ libelle, valeur, onChange, options, vide = "Choisir…" }) => <label>{libelle}<select value={valeur} onChange={e => onChange(e.target.value)}><option value="">{vide}</option>{options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>;
+
+// Attente, panne de Neo4j, liste vide ou résultats.
+function Resultats({ r, liste, vide, children }) {
+  if (!r) return <Chargement />;
+  if (!r.neo4jDisponible) return <p className="alerte">{r.message}</p>;
+  return r[liste].length ? children(r[liste]) : <Vide>{vide}</Vide>;
+}
 
 function debutParDefaut() {
   const d = new Date();
   return jourLocal(new Date(d.getFullYear(), d.getMonth() - 11, 1));
 }
 
-export default function Dashboard({ ouvrirLieu }) {
-  const notifier = useNotifier();
-  const [filtres, setFiltres] = useState({ debut: debutParDefaut(), fin: jourLocal(), ville: "", categorieId: "" });
-  const requete = new URLSearchParams(Object.entries(filtres).filter(([, v]) => v)).toString();
-  const [catalogue] = useDonnees("/lieux", "/categories");
-  const [donnees] = useDonnees(`/dashboard?${requete}`, `/dashboard/synthese?${requete}`);
-  if (!donnees || !catalogue) return <Chargement />;
-  const [lieux, categories] = catalogue;
-  const [{ visitesParMois, moyennesParLieu, totaux }, s] = donnees;
+export default function Dashboard() {
+  const [periode, setPeriode] = useState({ debut: debutParDefaut(), fin: jourLocal() });
+  const [visiteurId, setVisiteurId] = useState("");
+  const [ville, setVille] = useState("");
+  const [lieuId, setLieuId] = useState("");
+  const [visiteurB, setVisiteurB] = useState("");
+  const [catalogue] = useDonnees("/lieux", "/visiteurs");
+  const [stats] = useDonnees(`/dashboard?debut=${periode.debut}&fin=${periode.fin}`);
+  const sync = useSync();
+  const version = sync?.derniereReussite;
+  const decouvertes = useNeo4j(visiteurId || lieuId ? { visiteurId, ville, lieuId } : null, version);
+  const comparaison = useNeo4j(visiteurId && visiteurB && visiteurId !== visiteurB ? { visiteurA: visiteurId, visiteurB } : null, version);
+  if (!stats || !catalogue) return <Chargement />;
+  const [lieux, visiteurs] = catalogue;
+  const [{ visitesParMois, moyennesParLieu }] = stats;
+  const moyennes = new Map(moyennesParLieu.map(m => [m.lieuId, m]));
   const villes = [...new Set(lieux.map(l => l.ville))].sort((a, b) => a.localeCompare(b));
-  const champ = nom => ({ value: filtres[nom], onChange: e => setFiltres({ ...filtres, [nom]: e.target.value }) });
-  const exporter = (type, format = "csv") => telecharger(`/dashboard/export-${type}.${format}?${requete}`, `${type}.${format}`).catch(e => notifier(e.message, "erreur"));
-  const finMois = new Date(filtres.fin); finMois.setDate(finMois.getDate() + 1);
-  const mieuxNotes = moyennesParLieu.filter(l => l.count >= 10).slice(0, 8);
-  return <>
-    <Entete titre="Tableau de bord" texte="Fréquentation et satisfaction. Les visites et les notes de démonstration sont simulées.">
-      {estAdmin() && <><button onClick={() => exporter("statistiques", "pdf")}><FileText size={16} aria-hidden="true" />Rapport PDF</button>
-      <button className="secondaire" onClick={() => exporter("visites")}><Download size={16} aria-hidden="true" />Visites CSV</button>
-      <button className="secondaire" onClick={() => exporter("statistiques")}><Download size={16} aria-hidden="true" />Statistiques CSV</button></>}
-    </Entete>
-    <dl className="mini totaux">{[["Lieux au catalogue", totaux.lieux], ["Visiteurs enregistrés", totaux.visiteurs], ["Visites au total", totaux.visites], ["Catégories", totaux.categories]].map(([t, n]) => <div key={t}><dt>{t}</dt><dd>{nombre(n)}</dd></div>)}</dl>
-    <div className="panneau filtres">
-      <label>Début<input type="date" {...champ("debut")} /></label>
-      <label>Fin<input type="date" {...champ("fin")} /></label>
-      <label>Ville<select {...champ("ville")}><option value="">Toutes</option>{villes.map(v => <option key={v}>{v}</option>)}</select></label>
-      <label>Catégorie<select {...champ("categorieId")}><option value="">Toutes</option>{categories.map(c => <option key={c._id} value={c._id}>{c.nom}</option>)}</select></label>
+  const personnes = visiteurs.map(v => [v._id, v.nom]);
+  const date = nom => ({ type: "date", value: periode[nom], onChange: e => e.target.value && setPeriode({ ...periode, [nom]: e.target.value }) });
+
+  return <div className="pile">
+    <Entete titre="Dashboard" texte="Statistiques calculées par MongoDB, découvertes parcourues par Neo4j." />
+    {sync && <p className={sync.enAttente ? "alerte" : "aide"} role="status">
+      {sync.enAttente ? `Suggestions en attente de mise à jour : ${nombre(sync.enAttente)} opération(s) à synchroniser. ` : "Graphe à jour. "}
+      Dernière synchronisation réussie : {afficherMoment(sync.derniereReussite)}.</p>}
+
+    <article className="panneau"><h2>Visites par mois <Source base="MongoDB" /></h2>
+      <div className="panneau filtres deux-champs"><label>Début<input {...date("debut")} /></label><label>Fin<input {...date("fin")} /></label></div>
+      {visitesParMois.length ? <><CourbeMois points={visitesParMois} />
+        <Donnees entetes={["Mois", "Visites"]} lignes={visitesParMois.map(m => [nomMois(m.mois), nombre(m.count)])} /></>
+        : <Vide>Aucune visite sur cette période.</Vide>}
+    </article>
+
+    <h2 className="titre-section">Note moyenne par lieu <Source base="MongoDB" /></h2>
+    <p className="aide">Toutes les visites enregistrées. Un lieu sans visite n’a pas de moyenne.</p>
+    <Tableau lignes={lieux} vide="Aucun lieu." colonnes={[
+      ["Lieu", l => l.nom, l => l.nom],
+      ["Ville", l => l.ville, l => l.ville],
+      ["Note moyenne", l => moyennes.has(l._id) ? `${decimal(moyennes.get(l._id).moyenne)} / 5` : "—"],
+      ["Visites", l => nombre(moyennes.get(l._id)?.count ?? 0)]
+    ]} />
+
+    <div className="panneau filtres trois">
+      <Choix libelle="Visiteur" valeur={visiteurId} onChange={setVisiteurId} options={personnes} />
+      <Choix libelle="Ville des suggestions (facultative)" valeur={ville} onChange={setVille} options={villes.map(v => [v, v])} vide="Toutes" />
+      <Choix libelle="Lieu de départ (proximités)" valeur={lieuId} onChange={setLieuId} options={lieux.map(l => [l._id, `${l.ville} — ${l.nom}`])} />
     </div>
-    <div className="indicateurs">
-      <Indicateur libelle="Visites" valeur={nombre(s.actuel.visites)} Icone={CalendarCheck}><Evolution actuel={s.actuel.visites} avant={s.precedent.visites} /></Indicateur>
-      <Indicateur libelle="Visiteurs actifs" valeur={nombre(s.actuel.visiteurs)} Icone={Users}><Evolution actuel={s.actuel.visiteurs} avant={s.precedent.visiteurs} /></Indicateur>
-      <Indicateur libelle="Lieux visités" valeur={nombre(s.actuel.lieux)} Icone={MapPin}><Evolution actuel={s.actuel.lieux} avant={s.precedent.lieux} /></Indicateur>
-      <Indicateur libelle="Note moyenne" valeur={s.actuel.moyenne === null ? "—" : `${decimal(s.actuel.moyenne)} / 5`} Icone={Star}><Evolution actuel={s.actuel.moyenne} avant={s.precedent.moyenne} points /></Indicateur>
+
+    <div className="deux">
+      <article className="panneau"><h2>Lieux recommandés <Source base="Neo4j" /></h2>
+        <p className="aide">Lieux non visités, dans les catégories des lieux notés 4 ou 5.</p>
+        {!visiteurId ? <Vide>Choisissez un visiteur.</Vide> : <Resultats r={decouvertes} liste="suggestions" vide="Aucun lieu à recommander.">
+          {liste => <ul className="liste defilante">{liste.map(s => <li key={s.id}><div><strong>{s.nom}</strong><small>{s.categorie} · {s.ville} — parce que « {s.parceQue.join(" » et « ")} » a plu</small></div><span className="puce">{s.lieuxApprecies} apprécié(s)</span></li>)}</ul>}
+        </Resultats>}
+      </article>
+      <article className="panneau"><h2>Lieux proches <Source base="Neo4j" /></h2>
+        <p className="aide">À un ou deux liens PROCHE_DE. Un lieu proche n’est pas forcément une suggestion.</p>
+        {!lieuId ? <Vide>Choisissez un lieu de départ.</Vide> : <Resultats r={decouvertes} liste="lieuxProches" vide="Aucun lieu proche.">
+          {liste => <ul className="liste defilante">{liste.map(l => <li key={l.id}><div><strong>{l.nom}</strong><small>{l.categorie} · {l.ville}{visiteurId && l.dejaVisite ? " · déjà visité" : ""}</small></div><span className="puce">{l.distance} lien{l.distance > 1 ? "s" : ""}</span></li>)}</ul>}
+        </Resultats>}
+      </article>
     </div>
-    {!s.actuel.visites ? <div className="panneau"><Vide>Aucune visite pour ces filtres. Élargissez la période ou la ville.</Vide></div> : <>
-      <div className="grille-2-1">
-        <article className="panneau"><h2>Visites par mois <Source base="MongoDB" /></h2>
-          <CourbeMois points={visitesParMois} enCours={finMois.getDate() !== 1} />
-          <Donnees entetes={["Mois", "Visites"]} lignes={visitesParMois.map(m => [nomMois(m.mois), nombre(m.count)])} />
-        </article>
-        <article className="panneau"><h2>Répartition des notes</h2><p className="aide">Part des visites selon la note donnée.</p><RepartitionNotes parNote={s.parNote} /></article>
-      </div>
-      <div className="deux">
-        <article className="panneau"><h2>Visites par catégorie</h2><p className="aide">Nombre de visites et note moyenne.</p>
-          <Barres lignes={s.parCategorie.map(c => { const { Icone } = apparence(c.nom); return { cle: c.nom, libelle: c.nom, valeur: c.visites, detail: `★ ${decimal(c.moyenne)}`, icone: <Icone size={16} aria-hidden="true" /> }; })} />
-        </article>
-        <article className="panneau"><h2>Visites par ville</h2><p className="aide">Cliquez sur une ville pour filtrer la page.</p>
-          <Barres lignes={s.parVille.slice(0, 10).map(v => ({ cle: v.nom, libelle: v.nom, valeur: v.visites, detail: `★ ${decimal(v.moyenne)}`, onClick: () => setFiltres({ ...filtres, ville: filtres.ville === v.nom ? "" : v.nom }) }))} />
-        </article>
-      </div>
-      <div className="deux">
-        <article className="panneau"><h2>Lieux les plus fréquentés</h2><p className="aide">Sur la période choisie.</p>
-          <ol className="liste classement">{s.lieuxFrequentes.map((l, i) => <li key={l.id}><button type="button" className="ligne" onClick={() => ouvrirLieu(l.id)}><b>{i + 1}</b><span><strong>{l.nom}</strong><small>{l.categorie} · {l.ville}</small></span><span>{nombre(l.visites)}</span></button></li>)}</ol>
-        </article>
-        <article className="panneau"><h2>Lieux les mieux notés</h2><p className="aide">Toutes les visites enregistrées, à partir de 10 visites.</p>
-          {mieuxNotes.length ? <ol className="liste classement">{mieuxNotes.map((l, i) => <li key={l.lieuId}><button type="button" className="ligne" onClick={() => ouvrirLieu(l.lieuId)}><b>{i + 1}</b><span><strong>{l.nom}</strong><small>{l.ville} · {nombre(l.count)} visites</small></span><span className="note"><Etoiles note={l.moyenne} /><b>{decimal(l.moyenne)}</b></span></button></li>)}</ol> : <Vide>Pas encore assez de visites.</Vide>}
-        </article>
-      </div>
-    </>}
-  </>;
+
+    <div className="deux">
+      <article className="panneau"><h2>Visiteurs aux lieux communs <Source base="Neo4j" /></h2>
+        <p className="aide">Au moins deux lieux distincts en commun.</p>
+        {!visiteurId ? <Vide>Choisissez un visiteur.</Vide> : <Resultats r={decouvertes} liste="visiteursCommuns" vide="Aucun visiteur avec deux lieux communs.">
+          {liste => <ul className="liste defilante">{liste.map(v => <li key={v.id}><div><strong>{v.nom}</strong></div><span className="puce">{v.commun} lieux communs</span></li>)}</ul>}
+        </Resultats>}
+      </article>
+      <article className="panneau"><h2>Comparer deux visiteurs <Source base="Neo4j" /></h2>
+        <p className="aide">Le visiteur choisi ci-dessus est comparé à un second.</p>
+        <div className="panneau filtres un"><Choix libelle="Second visiteur" valeur={visiteurB} onChange={setVisiteurB} options={personnes.filter(([v]) => v !== visiteurId)} /></div>
+        {!visiteurId || !visiteurB || visiteurId === visiteurB ? <Vide>Choisissez deux visiteurs différents.</Vide>
+          : <Resultats r={comparaison} liste="historiquesCommuns" vide="Aucun lieu en commun.">
+            {liste => <ul className="liste defilante">{liste.map(l => <li key={l.id}><div><strong>{l.nom}</strong><small>{l.categorie} · {l.ville}</small></div></li>)}</ul>}
+          </Resultats>}
+      </article>
+    </div>
+  </div>;
 }

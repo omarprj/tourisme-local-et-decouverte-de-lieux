@@ -8,7 +8,7 @@ try {
   const { email, motDePasse } = config.admin;
   await db.collection("utilisateurs").updateOne({ email }, {
     $setOnInsert: { nom: "Administrateur", dateCreation: new Date() },
-    $set: { role: "admin", actif: true, emailVerifie: true, motDePasse: await hacher(motDePasse), motDePasseInitial: config.motDePasseInitialFaible }
+    $set: { role: "admin", motDePasse: await hacher(motDePasse) }
   }, { upsert: true });
   const compte = await db.collection("utilisateurs").findOne({ email });
   await db.collection("sessions").deleteMany({ compteId: compte._id });

@@ -5,7 +5,7 @@ import { Actions, Avatar, Chargement, Confirmation, Entete, Etoiles, Formulaire,
 
 const NOTES = [5, 4, 3, 2, 1].map(n => [String(n), `${n} / 5`]);
 
-export default function Visites({ ouvrirLieu }) {
+export default function Visites() {
   const notifier = useNotifier();
   const [visiteurId, setVisiteurId] = useState("");
   const [donnees, recharger] = useDonnees(`/visites?visiteurId=${visiteurId}`, "/visiteurs", "/lieux");
@@ -40,7 +40,7 @@ export default function Visites({ ouvrirLieu }) {
       colonnes={[
         ["Date", v => afficherDate(v.date)],
         ["Visiteur", v => <span className="personne"><Avatar nom={noms.get(v.visiteurId) ?? "?"} /><strong>{noms.get(v.visiteurId)}</strong></span>],
-        ["Lieu", v => <button className="lien-texte" onClick={() => ouvrirLieu(v.lieuId)}>{noms.get(v.lieuId)}</button>],
+        ["Lieu", v => noms.get(v.lieuId)],
         ["Note", v => <Etoiles note={v.note} />],
         ["Actions", v => <Actions onModifier={() => setEdition({ _id: v._id, date: v.date.slice(0, 10), note: String(v.note) })} onSupprimer={() => setSuppression(v)} />]
       ]} />

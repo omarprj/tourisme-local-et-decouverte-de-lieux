@@ -15,14 +15,6 @@ export function lireTexte(valeur, libelle, { max = 120, facultatif = false } = {
   return texte;
 }
 
-// Coordonnée facultative : null si elle est vide.
-export function lireCoordonnee(valeur, libelle, max) {
-  if (valeur === undefined || valeur === null || valeur === "") return null;
-  const nombre = Number(valeur);
-  if (!Number.isFinite(nombre) || Math.abs(nombre) > max) throw new HttpError(400, `${libelle} invalide.`);
-  return nombre;
-}
-
 export function lireEmail(valeur) {
   const email = lireTexte(valeur, "E-mail", { max: 200 }).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "E-mail invalide.");
@@ -35,48 +27,6 @@ export function lireNote(valeur) {
   }
   return valeur;
 }
-
-export function lireMotDePasse(valeur) {
-  if (typeof valeur !== "string" || valeur.length < 8 || valeur.length > 200) {
-    throw new HttpError(400, "Le mot de passe doit contenir au moins 8 caractères.");
-  }
-  return valeur;
-}
-
-export function lireChoix(valeur, libelle, choix) {
-  if (!choix.includes(valeur)) throw new HttpError(400, `${libelle} : valeur invalide.`);
-  return valeur;
-}
-
-export function lireBooleen(valeur, libelle) {
-  if (typeof valeur !== "boolean") throw new HttpError(400, `${libelle} : valeur invalide.`);
-  return valeur;
-}
-
-// Adresse web facultative. Seuls http(s) sont acceptés : « javascript: » serait une faille XSS.
-export function lireUrl(valeur, libelle, { httpsSeul = false } = {}) {
-  const texte = lireTexte(valeur, libelle, { max: 500, facultatif: true });
-  if (!texte) return "";
-  const url = URL.canParse(texte) ? new URL(texte) : null;
-  if (!url || !(url.protocol === "https:" || (url.protocol === "http:" && !httpsSeul))) {
-    throw new HttpError(400, `${libelle} : adresse ${httpsSeul ? "https://" : "http(s)://"} attendue.`);
-  }
-  return url.href;
-}
-
-export function lirePagination(query, limiteMax = 100) {
-  const lire = (valeur, defaut, max) => {
-    if (valeur === undefined || valeur === "") return defaut;
-    const n = Number(valeur);
-    if (!Number.isInteger(n) || n < 1 || n > max) throw new HttpError(400, "Pagination invalide.");
-    return n;
-  };
-  return { page: lire(query.page, 1, 100000), limite: lire(query.limite, 24, limiteMax) };
-}
-
-export const paginer = (elements, total, { page, limite }) => ({
-  elements, total, page, pages: Math.max(1, Math.ceil(total / limite))
-});
 
 // Refuse les clés d'opérateurs MongoDB (« $ne », « a.b ») où qu'elles soient dans le corps de la requête.
 export function refuserOperateurs(valeur, profondeur = 0) {

@@ -81,14 +81,15 @@ describe("Scénario du cahier des charges", () => {
 
   test("Après la visite de L1 notée 5 : L3 proposé, L2 à 1 lien, L3 à 2 liens", async () => {
     d.v1 = await creer("visites", { visiteurId: d.sara._id, lieuId: d.l1._id, date: "2026-02-01", note: 5 });
-    const r = await decouvrir({ visiteurId: d.sara._id, lieuId: d.l1._id });
+    const r = await decouvrir({ visiteurId: d.sara._id, lieuId: d.l1._id, ville });
     assert.deepEqual(r.suggestions.map(x => x.id), [d.l3._id]);
     assert.deepEqual(r.lieuxProches.map(x => [x.id, x.distance]), [[d.l2._id, 1], [d.l3._id, 2]]);
     assert.deepEqual(r.visiteursCommuns, [], "un seul lieu commun ne suffit pas");
+    assert.deepEqual(r.lieuxProches.map(x => x.dejaVisite), [false, false]);
+    const ailleurs = await decouvrir({ visiteurId: d.sara._id, lieuId: d.l1._id, ville: "Ailleurs" });
+    assert.deepEqual(ailleurs.suggestions, [], "la ville filtre les suggestions");
+    assert.equal(ailleurs.lieuxProches.length, 2, "pas les lieux proches");
     assert.deepEqual(r.suggestions[0].parceQue, ["L1 Musée"]);
-    const graphe = await appel(`/dashboard/graphe/${d.sara._id}`);
-    assert.deepEqual(graphe.visites.map(x => x.id), [d.l1._id]);
-    assert.deepEqual(graphe.suggestions.map(x => x.id), [d.l3._id]);
   });
 
   test("Après la visite de L2 : deux lieux communs avec Amine", async () => {
@@ -132,75 +133,17 @@ describe("Scénario du cahier des charges", () => {
   });
 
   test("Statistiques MongoDB : deux visites d'un même lieu sont deux événements", async () => {
-    const stats = await appel(`/dashboard?ville=${encodeURIComponent(ville)}&debut=2026-01-01&fin=2026-01-31`);
-    assert.deepEqual(stats.visitesParMois, [{ count: 2, mois: "2026-01" }]);
+    const stats = await appel(`/dashboard?debut=2026-01-01&fin=2026-01-31`);
+    assert.deepEqual(stats.visitesParMois.map(m => m.mois), ["2026-01"]);
     const l1 = stats.moyennesParLieu.find(x => x.lieuId === d.l1._id);
     assert.equal(l1.count, 2, "la moyenne porte sur toutes les visites, hors période comprise");
     assert.equal(l1.moyenne, 4.5);
     assert.ok(!stats.moyennesParLieu.some(x => x.lieuId === d.l3._id), "pas de moyenne sans visite");
   });
 
-  test("Synthèse du tableau de bord : période comparée à la précédente et répartitions", async () => {
-    const s = await appel(`/dashboard/synthese?ville=${encodeURIComponent(ville)}&debut=2026-01-10&fin=2026-01-31`);
-    assert.deepEqual(s.actuel, { visites: 2, moyenne: 4, visiteurs: 1, lieux: 2 });
-    assert.equal(s.precedent.visites, 0);
-    assert.deepEqual(s.parVille, [{ nom: ville, visites: 2, moyenne: 4 }]);
-    assert.deepEqual(s.parCategorie.map(c => c.visites), [1, 1]);
-    assert.equal(s.parNote.find(n => n.note === 4).visites, 2);
-    assert.equal(s.lieuxFrequentes.length, 2);
-  });
-
-  test("Fiche d'un lieu et activité des visiteurs", async () => {
-    const fiche = await appel(`/lieux/${d.l1._id}/fiche`);
-    assert.equal(fiche.visites, 2);
-    assert.equal(fiche.moyenne, 4.5);
-    assert.deepEqual(fiche.recentes.map(r => r.visiteur), ["Sara test", "Amine test"]);
-    await appel(`/lieux/${"f".repeat(24)}/fiche`, { attendu: 404 });
-    const sara = (await appel("/visiteurs/activite")).find(a => a._id === d.sara._id);
-    assert.equal(sara.visites, 2);
-  });
-
-  test("Coordonnées d'un lieu : facultatives, mais toujours par deux et valides", async () => {
-    const chemin = `/lieux/${d.l1._id}`;
-    for (const body of [{ latitude: 95, longitude: 0 }, { latitude: 31.6 }, { latitude: "abc", longitude: 1 }]) {
-      await appel(chemin, { method: "PATCH", body, attendu: 400 });
-    }
-    const lieu = await appel(chemin, { method: "PATCH", body: { latitude: "31.62586", longitude: "-7.98916" } });
-    assert.deepEqual([lieu.latitude, lieu.longitude], [31.62586, -7.98916]);
-  });
-
-  test("Supervision : MongoDB et Neo4j concordent, visites réparties par shard", async () => {
-    await synchroniser();
-    const etat = await appel("/supervision");
-    for (const ligne of etat.coherence) assert.equal(ligne.neo4j, ligne.mongodb, ligne.element);
-    assert.equal(etat.shards.length, 2);
-    assert.ok(etat.shards.every(s => s.membres === 3));
-  });
-
-  test("Inscription : compte visiteur, règles de saisie et droits limités", async () => {
-    const compte = { nom: "Visiteur test", email: `Visiteur.${suffixe}@example.com`, password: "motdepasse-test" };
-    const inscrire = (body, attendu) => appel("/auth/register", { method: "POST", body, attendu, sansJeton: true });
-    await inscrire({ ...compte, password: "court" }, 400);
-    await inscrire({ ...compte, email: "invalide" }, 400);
-    await inscrire({ ...compte, nom: " " }, 400);
-    await inscrire({ ...compte, email: process.env.APP_ADMIN_EMAIL ?? "admin@tourisme.local" }, 409);
-    const { utilisateur } = await inscrire({ ...compte, role: "admin" }, 201);
-    assert.deepEqual([utilisateur.nom, utilisateur.email, utilisateur.role], ["Visiteur test", compte.email.toLowerCase(), "visiteur"]);
-    await inscrire(compte, 409);
-    await appel("/auth/login", { method: "POST", body: { ...compte, password: "mauvais-mot" }, attendu: 401 });
-    const { token } = await appel("/auth/login", { method: "POST", body: compte });
-    const jetonAdmin = jeton;
-    jeton = token;
-    try {
-      await appel("/lieux");
-      await appel(`/lieux/${d.l3._id}`, { method: "PATCH", body: { description: "Modifié" }, attendu: 403 });
-      await appel(`/lieux/${d.l3._id}`, { method: "DELETE", attendu: 403 });
-      await appel("/supervision/reconstruire", { method: "POST", attendu: 403 });
-    } finally {
-      await appel("/auth/compte", { method: "DELETE", attendu: 204 });
-      jeton = jetonAdmin;
-    }
-    await appel("/auth/login", { method: "POST", body: compte, attendu: 401 });
+  test("Authentification simple : pas d'inscription ni de gestion de comptes", async () => {
+    await appel("/auth/register", { method: "POST", body: {}, attendu: 401, sansJeton: true });
+    await appel("/utilisateurs", { attendu: 404 });
   });
 
   test("Cinq mots de passe faux bloquent l'adresse e-mail", async () => {
